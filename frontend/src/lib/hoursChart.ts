@@ -7,7 +7,7 @@ import type { HoursSegment, HoursWeek, Poi } from "./api";
 //
 // Built from DOM nodes with every text set as text, never as HTML: the raw
 // value and its comments come from OpenStreetMap. A plain function rather than
-// a React component because Leaflet popups take DOM nodes; the list wraps the
+// a React component because map popups take DOM nodes; the list wraps the
 // same function so both show exactly the same thing.
 
 const DAY_KEYS = ["mo", "tu", "we", "th", "fr", "sa", "su"] as const;

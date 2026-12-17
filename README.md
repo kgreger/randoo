@@ -22,7 +22,7 @@ The categories (6 groups, 31 kinds of place) and the OSM rules behind them are d
 ## Stack
 
 - **Backend:** Python, FastAPI, gpxpy, Shapely, pyproj, httpx, DuckDB
-- **Frontend:** React, Vite, TypeScript, Leaflet, react-i18next
+- **Frontend:** React, Vite, TypeScript, MapLibre GL JS (vector basemap from OpenFreeMap), react-i18next
 - **Accounts and data:** Supabase (auth, Postgres, Edge Functions; schema in `supabase/schema.sql`)
 - **Map data:** OpenStreetMap, routing by BRouter
 

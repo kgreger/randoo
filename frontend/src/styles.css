@@ -294,18 +294,32 @@ button {
   background: rgba(0, 0, 0, 0.2);
 }
 
-.map-panel .leaflet-container {
+.map-panel .maplibregl-map {
   width: 100%;
   height: 100%;
   background: var(--bg);
+  font-family: inherit;
 }
 
-.map-tiles-dark {
-  filter: invert(88%) hue-rotate(180deg) brightness(0.88) contrast(0.72) saturate(0.45);
+/* Layering inside the map: the basemap and the drawn lines (canvas), the wash
+   below, the point markers, the open popup, the map's own controls. */
+.map-panel .maplibregl-marker {
+  z-index: 600;
 }
 
-/* A faint wash of the app's own palette over the tiles, so real map
-   imagery still reads as part of Randoo rather than a plain basemap. */
+.map-panel .maplibregl-popup {
+  z-index: 750;
+}
+
+.map-panel .maplibregl-ctrl-top-left,
+.map-panel .maplibregl-ctrl-top-right,
+.map-panel .maplibregl-ctrl-bottom-left,
+.map-panel .maplibregl-ctrl-bottom-right {
+  z-index: 800;
+}
+
+/* A faint wash of the app's own palette over the basemap, so it reads as part
+   of Randoo rather than a plain basemap. */
 .map-panel::after {
   content: "";
   position: absolute;
@@ -318,27 +332,53 @@ button {
     radial-gradient(ellipse 650px 500px at 100% 100%, rgba(255, 143, 107, 0.4), transparent 60%);
 }
 
-.leaflet-control-zoom {
-  border: 1px solid var(--border) !important;
-  border-radius: 12px !important;
+.map-panel .maplibregl-ctrl-group {
+  border: 1px solid var(--border);
+  border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35) !important;
-}
-
-.leaflet-control-zoom a {
-  background: var(--map-overlay-bg) !important;
+  background: var(--map-overlay-bg);
   backdrop-filter: blur(16px);
-  color: var(--ink) !important;
-  border: none !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
 }
 
-.leaflet-control-zoom a:hover {
-  background: rgba(255, 143, 107, 0.22) !important;
-  color: var(--ink) !important;
+.map-panel .maplibregl-ctrl-group button {
+  width: 30px;
+  height: 30px;
 }
 
-.leaflet-control-zoom-in {
-  border-bottom: 1px solid var(--border) !important;
+.map-panel .maplibregl-ctrl-group button + button {
+  border-top: 1px solid var(--border);
+}
+
+.map-panel .maplibregl-ctrl-group button:not(:disabled):hover {
+  background: rgba(255, 143, 107, 0.22);
+}
+
+/* MapLibre's own icons are dark glyphs drawn for a light button. */
+.map-panel .maplibregl-ctrl-group .maplibregl-ctrl-icon {
+  filter: invert(1) brightness(0.97);
+}
+
+.map-panel .maplibregl-ctrl-attrib {
+  background: rgba(23, 18, 42, 0.7);
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+
+.map-panel .maplibregl-ctrl-attrib a {
+  color: var(--ink-muted);
+}
+
+.map-panel .maplibregl-ctrl-attrib.maplibregl-compact {
+  background: var(--map-overlay-bg);
+}
+
+.map-panel .maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+}
+
+.map-panel .map-button-ctrl[hidden] {
+  display: none;
 }
 
 .map-fit-route-btn {
@@ -347,7 +387,6 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-top: 8px;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -362,32 +401,26 @@ button {
   background: rgba(255, 143, 107, 0.22);
 }
 
-/* The popup of a point on the map. Leaflet's own is white with a grey cross;
+/* The popup of a point on the map. MapLibre's own is white with a grey cross;
    this is the dark panel the list's popovers use, with the same icon tile and
    chips as a list card. */
-.leaflet-popup-content-wrapper {
-  padding: 0;
+.map-panel .maplibregl-popup-content {
+  padding: 14px 16px 16px;
   background: #2a2040 linear-gradient(160deg, rgba(255, 255, 255, 0.06), transparent 55%);
   color: var(--ink);
   border: 1px solid var(--border);
   border-radius: 16px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-}
-
-.leaflet-popup-content {
-  margin: 14px 16px 16px;
   font-family: "Outfit Variable", system-ui, sans-serif;
   font-size: 12px;
   line-height: 1.4;
 }
 
-.leaflet-popup-tip {
-  background: #2a2040;
-  border: 1px solid var(--border);
-  box-shadow: none;
+.map-panel .maplibregl-popup-anchor-bottom .maplibregl-popup-tip {
+  border-top-color: #2a2040;
 }
 
-.map-panel .leaflet-popup a.leaflet-popup-close-button {
+.map-panel .maplibregl-popup-close-button {
   top: 10px;
   right: 10px;
   width: 24px;
@@ -398,8 +431,8 @@ button {
   color: var(--ink-faint);
 }
 
-.map-panel .leaflet-popup a.leaflet-popup-close-button:hover,
-.map-panel .leaflet-popup a.leaflet-popup-close-button:focus-visible {
+.map-panel .maplibregl-popup-close-button:hover,
+.map-panel .maplibregl-popup-close-button:focus-visible {
   background: var(--surface-strong);
   color: var(--ink);
 }
@@ -506,8 +539,7 @@ button {
   color: var(--ink-faint);
 }
 
-/* The custom className replaces Leaflet's own "leaflet-div-icon" (white box,
-   grey border), so nothing here is fighting a default. */
+/* The marker element is our own, so nothing here is fighting a default. */
 .poi-marker-dot {
   box-sizing: border-box;
   width: 20px;
@@ -538,10 +570,9 @@ button {
 }
 
 /* The picked point: larger than a hovered one, with a light ring of its own
-   that stays until another point is picked, and drawn above its neighbours
-   (Leaflet sets an inline z-index on the marker element). */
-.poi-marker.selected {
-  z-index: 1000 !important;
+   that stays until another point is picked, and drawn above its neighbours. */
+.map-panel .poi-marker.selected {
+  z-index: 700;
 }
 
 .poi-marker.selected .poi-marker-dot {
@@ -1659,8 +1690,13 @@ button {
   box-shadow: 0 0 0 4px rgba(255, 189, 107, 0.35);
 }
 
-.waypoint-marker.selected {
-  z-index: 1000 !important;
+/* Waypoints of the file sit above the found points. */
+.map-panel .waypoint-marker {
+  z-index: 650;
+}
+
+.map-panel .waypoint-marker.selected {
+  z-index: 700;
 }
 
 .waypoint-marker.selected .waypoint-marker-dot {

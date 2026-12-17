@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Bookmark, ChevronUp, Menu, SlidersHorizontal, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AccountControl } from "./components/AccountControl";
@@ -8,7 +8,6 @@ import { CategoryFilter } from "./components/CategoryFilter";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { SplitExportDialog } from "./components/SplitExportDialog";
 import { LegalLinks } from "./components/LegalLinks";
-import { MapView } from "./components/MapView";
 import { PlansDialog } from "./components/PlansDialog";
 import { PoiList } from "./components/PoiList";
 import { SavePlanDialog } from "./components/SavePlanDialog";
@@ -37,6 +36,10 @@ import { useAuth } from "./lib/useAuth";
 import { useCanSavePlans } from "./lib/useTier";
 import type { FocusRequest } from "./components/MapView";
 import logoUrl from "./assets/randoo-logo.svg";
+
+// MapLibre is the largest part of the bundle by far; loaded on its own, the
+// rest of the page can show while the map is still coming.
+const MapView = lazy(() => import("./components/MapView").then((module) => ({ default: module.MapView })));
 
 // Comparable form of what a plan stores, for telling saved results from
 // changed ones.
@@ -1057,20 +1060,22 @@ export default function App() {
             </div>
           )}
 
-          <MapView
-            route={route}
-            pois={mapPois}
-            excludedIds={excludedPoiIds}
-            hideExcluded={hideExcluded}
-            onToggleHideExcluded={() => setHideExcluded((hidden) => !hidden)}
-            waypoints={mapWaypoints}
-            typeOverrides={typeOverrides}
-            focusRequest={focusRequest}
-            hoveredId={hoveredPoiId}
-            selectedId={selectedPoiId}
-            onSelectPoi={(poi) => setSelectedPoiId((current) => (current === poi.id ? null : poi.id))}
-            onSelectWaypoint={(waypoint) => setSelectedPoiId((current) => (current === waypoint.id ? null : waypoint.id))}
-          />
+          <Suspense fallback={null}>
+            <MapView
+              route={route}
+              pois={mapPois}
+              excludedIds={excludedPoiIds}
+              hideExcluded={hideExcluded}
+              onToggleHideExcluded={() => setHideExcluded((hidden) => !hidden)}
+              waypoints={mapWaypoints}
+              typeOverrides={typeOverrides}
+              focusRequest={focusRequest}
+              hoveredId={hoveredPoiId}
+              selectedId={selectedPoiId}
+              onSelectPoi={(poi) => setSelectedPoiId((current) => (current === poi.id ? null : poi.id))}
+              onSelectWaypoint={(waypoint) => setSelectedPoiId((current) => (current === waypoint.id ? null : waypoint.id))}
+            />
+          </Suspense>
           {routingProgress && (
             <div className="routing-progress" role="status">
               <span>{t("app.routingProgress", routingProgress)}</span>
