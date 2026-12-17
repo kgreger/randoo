@@ -13,6 +13,17 @@ export default defineConfig(({ command }) => ({
   // workflow, unchanged.
   base: command === "build" ? "/randoo/" : "/",
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        // MapLibre's worker comes as an .mjs file and is loaded as a module
+        // worker, which browsers refuse unless it is served as JavaScript.
+        // Not every server maps .mjs to that, every one maps .js.
+        assetFileNames: (asset) =>
+          asset.name?.endsWith(".mjs") ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]",
+      },
+    },
+  },
   define: {
     __APP_VERSION__: JSON.stringify(version),
   },

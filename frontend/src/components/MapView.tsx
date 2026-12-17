@@ -1,10 +1,20 @@
 import { useEffect, useRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useTranslation } from "react-i18next";
-import L from "leaflet";
+import {
+  LngLatBounds,
+  Map as MapLibreMap,
+  Marker,
+  NavigationControl,
+  Popup,
+  setWorkerUrl,
+  type GeoJSONSource,
+  type IControl,
+} from "maplibre-gl";
 import type { TFunction } from "i18next";
 import { Clock, type LucideIcon } from "lucide-react";
-import "leaflet/dist/leaflet.css";
+import "maplibre-gl/dist/maplibre-gl.css";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import type { LatLon, RouteWaypoint } from "../lib/gpxPreview";
 import type { Poi } from "../lib/api";
 import { buildHoursPanel } from "../lib/hoursChart";
@@ -12,9 +22,29 @@ import { poiBadges } from "../lib/poiBadges";
 import { popupContent } from "../lib/popupContent";
 import { WAYPOINT_TYPE, categoryById, pointTypeById } from "../lib/categories";
 
+// MapLibre looks for its worker next to its own module, which is not where the
+// bundler puts it; this points it at the copy the bundler emits.
+setWorkerUrl(maplibreWorkerUrl);
+
+// The vector basemap, the same OpenFreeMap style the iOS app uses. Kept in
+// configuration so the tile source can be swapped (Stadia, a self-hosted
+// Protomaps server) without touching the code. The style brings its own
+// attribution (OpenFreeMap, OpenMapTiles, OpenStreetMap).
+const MAP_STYLE_URL = import.meta.env.VITE_MAP_STYLE_URL || "https://tiles.openfreemap.org/styles/dark";
+
+// Zoom levels are MapLibre's (512 px tiles), one less than the same view in
+// Leaflet or on osm.org.
+const DEFAULT_ZOOM = 11;
+const MAX_ZOOM = 18;
 // Close enough to make out individual streets, without zooming in so far
 // that the point of the search radius (context around the POI) is lost.
-const FOCUS_ZOOM = 16;
+const FOCUS_ZOOM = 15;
+const FIT_PADDING = 40;
+
+// Colours of the drawn lines, as in the iOS app: the route in coral with a
+// soft halo, the paths to the points in amber.
+const ROUTE_COLOR = "#ff8f6b";
+const CONNECTOR_COLOR = "#ffbd6b";
 
 // A pulse plays once per click - long enough to read as deliberate feedback,
 // short enough that clicking several cards in a row doesn't leave a trail of
@@ -48,27 +78,23 @@ interface Props {
   onSelectWaypoint?: (waypoint: RouteWaypoint) => void;
 }
 
-function poiDivIcon(poi: Poi, excluded: boolean, typeId: string): L.DivIcon {
+// The marker elements keep the class names the stylesheet already knows; the
+// type and state classes on the outer element, the dot inside it.
+function poiMarkerElement(poi: Poi, excluded: boolean, typeId: string): HTMLElement {
   const Icon = (pointTypeById(typeId) ?? categoryById(poi.category_id))?.icon;
   const iconSvg = Icon ? renderToStaticMarkup(<Icon size={11} strokeWidth={2.4} aria-hidden="true" />) : "";
-  return L.divIcon({
-    className: `poi-marker ${excluded ? "excluded" : ""} type-${typeId}`,
-    html: `<div class="poi-marker-dot">${iconSvg}</div>`,
-    iconSize: [20, 20],
-    iconAnchor: [10, 10],
-    popupAnchor: [0, -12],
-  });
+  const element = document.createElement("div");
+  element.className = `poi-marker ${excluded ? "excluded" : ""} type-${typeId}`;
+  element.innerHTML = `<div class="poi-marker-dot">${iconSvg}</div>`;
+  return element;
 }
 
-function waypointDivIcon(typeId: string, excluded: boolean): L.DivIcon {
+function waypointMarkerElement(typeId: string, excluded: boolean): HTMLElement {
   const Icon = (pointTypeById(typeId) ?? WAYPOINT_TYPE).icon;
-  return L.divIcon({
-    className: `waypoint-marker ${excluded ? "excluded" : ""} type-${typeId}`,
-    html: `<div class="waypoint-marker-dot">${renderToStaticMarkup(<Icon size={12} strokeWidth={2.4} aria-hidden="true" />)}</div>`,
-    iconSize: [22, 22],
-    iconAnchor: [11, 11],
-    popupAnchor: [0, -13],
-  });
+  const element = document.createElement("div");
+  element.className = `waypoint-marker ${excluded ? "excluded" : ""} type-${typeId}`;
+  element.innerHTML = `<div class="waypoint-marker-dot">${renderToStaticMarkup(<Icon size={12} strokeWidth={2.4} aria-hidden="true" />)}</div>`;
+  return element;
 }
 
 function iconMarkup(Icon: LucideIcon | undefined, size: number): string | null {
@@ -79,16 +105,23 @@ const CLOCK_MARKUP = renderToStaticMarkup(<Clock size={12} strokeWidth={2.2} ari
 
 // The popup is as wide as its content wants within these bounds; with the week
 // chart it needs room for the bars and the times beside them.
-const POPUP_OPTIONS: L.PopupOptions = { minWidth: 230, maxWidth: 320, autoPanPadding: [28, 28] };
-const POPUP_OPTIONS_WIDE: L.PopupOptions = { ...POPUP_OPTIONS, minWidth: 320, maxWidth: 380 };
+interface PopupWidth {
+  minWidth: number;
+  maxWidth: number;
+}
+const POPUP_WIDTH: PopupWidth = { minWidth: 230, maxWidth: 320 };
+const POPUP_WIDTH_WIDE: PopupWidth = { minWidth: 320, maxWidth: 380 };
+// How far above the point a popup's tip sits, clear of the marker.
+const POPUP_OFFSET_POI = 12;
+const POPUP_OFFSET_WAYPOINT = 13;
 
 // The filter panel floats over the map's left edge, above the popups, so a popup
-// that opens under it is half hidden. Leaflet pans the map to bring a popup into
+// that opens under it is half hidden. The map is panned to bring a popup into
 // view; this is how much of the left side (or of the top, see below) it must keep
 // clear. Read when the popup opens, since the panel can be folded by then.
 const POPUP_PAN_MARGIN = 28;
-function panelClearance(map: L.Map): L.PointTuple {
-  const clear: L.PointTuple = [POPUP_PAN_MARGIN, POPUP_PAN_MARGIN];
+function panelClearance(map: MapLibreMap): [number, number] {
+  const clear: [number, number] = [POPUP_PAN_MARGIN, POPUP_PAN_MARGIN];
   const panel = map.getContainer().closest(".map-panel")?.querySelector<HTMLElement>(".controls-panel");
   if (!panel) return clear;
   const panelBox = panel.getBoundingClientRect();
@@ -103,21 +136,30 @@ function panelClearance(map: L.Map): L.PointTuple {
   return clear;
 }
 
-// A popup's content, built when it opens (most points are never clicked), after
-// telling the popup how much of the left side to keep clear and how wide it may
-// be: on a phone the map is narrower than the popup would like to be.
-const POPUP_FRAME = 34; // the popup's own margins and border around its content
-function onOpen(map: L.Map, base: L.PopupOptions, build: () => HTMLElement): (source: L.Layer) => HTMLElement {
-  return (source) => {
-    const popup = (source as L.Marker).getPopup();
-    if (popup) {
-      const room = map.getSize().x - 2 * 16 - POPUP_FRAME;
-      popup.options.autoPanPaddingTopLeft = panelClearance(map);
-      popup.options.maxWidth = Math.min(base.maxWidth ?? 300, room);
-      popup.options.minWidth = Math.min(base.minWidth ?? 50, room);
-    }
-    return build();
-  };
+// Pans the map just enough that the whole popup shows, clear of the panel.
+function panPopupIntoView(map: MapLibreMap, popup: Popup): void {
+  const element = popup.getElement();
+  if (!element) return;
+  const box = element.getBoundingClientRect();
+  const mapBox = map.getContainer().getBoundingClientRect();
+  const [clearLeft, clearTop] = panelClearance(map);
+  let dx = 0;
+  let dy = 0;
+  if (box.right > mapBox.right - POPUP_PAN_MARGIN) dx = box.right - (mapBox.right - POPUP_PAN_MARGIN);
+  if (box.left - dx < mapBox.left + clearLeft) dx = box.left - (mapBox.left + clearLeft);
+  if (box.bottom > mapBox.bottom - POPUP_PAN_MARGIN) dy = box.bottom - (mapBox.bottom - POPUP_PAN_MARGIN);
+  if (box.top - dy < mapBox.top + clearTop) dy = box.top - (mapBox.top + clearTop);
+  if (dx !== 0 || dy !== 0) map.panBy([dx, dy]);
+}
+
+// A popup's content gets the width it may take: on a phone the map is
+// narrower than the popup would like to be.
+const POPUP_FRAME = 34; // the popup's own padding and border around its content
+function sizePopupContent(map: MapLibreMap, content: HTMLElement, width: PopupWidth): HTMLElement {
+  const room = map.getContainer().clientWidth - 2 * 16 - POPUP_FRAME;
+  content.style.minWidth = `${Math.min(width.minWidth, room)}px`;
+  content.style.maxWidth = `${Math.min(width.maxWidth, room)}px`;
+  return content;
 }
 
 // What a found point shows when it is clicked: its type, how far it is from
@@ -183,30 +225,35 @@ export function MapView({
 }: Props) {
   const { t, i18n } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  // Two separate groups, not one: redrawing POI markers (say, after a
-  // checkbox toggle) must never touch the route layer, or fitBounds below
-  // would re-run and snap the view back out of whatever the rider just
-  // focused in on.
-  const routeLayerRef = useRef<L.LayerGroup | null>(null);
-  const poiLayerRef = useRef<L.LayerGroup | null>(null);
-  const waypointLayerRef = useRef<L.LayerGroup | null>(null);
-  const waypointMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+  const mapRef = useRef<MapLibreMap | null>(null);
+  // The route and the paths to the points are drawn by MapLibre itself, as
+  // GeoJSON sources. Their data is kept here too, so whatever arrives before
+  // the style has loaded is drawn once it has. Two separate sources, not one:
+  // redrawing the paths (say, after a checkbox toggle) must never touch the
+  // route, or fitBounds below would re-run and snap the view back out of
+  // whatever the rider just focused in on.
+  const styleLoadedRef = useRef(false);
+  const routeDataRef = useRef<GeoJSON.FeatureCollection>(EMPTY_COLLECTION);
+  const connectorDataRef = useRef<GeoJSON.FeatureCollection>(EMPTY_COLLECTION);
   // Looked up by id when the list is hovered or a card is clicked, so
   // those effects can touch one marker's element directly instead of
-  // rebuilding the whole layer just to toggle a class.
-  const markersRef = useRef<Map<string, L.Marker>>(new Map());
+  // rebuilding all of them just to toggle a class.
+  const markersRef = useRef<Map<string, Marker>>(new Map());
+  const waypointMarkersRef = useRef<Map<string, Marker>>(new Map());
+  // The one open popup, and the point it belongs to: clicking that point
+  // again closes it, clicking another moves it.
+  const popupRef = useRef<{ id: string; popup: Popup } | null>(null);
   // The button reads this at click time rather than closing over `route`
   // directly - it's created once, in the init effect below, while `route`
   // keeps changing on every render.
-  const routeBoundsRef = useRef<L.LatLngBounds | null>(null);
+  const routeBoundsRef = useRef<LngLatBounds | null>(null);
   const fitButtonRef = useRef<HTMLButtonElement | null>(null);
   const hideButtonRef = useRef<HTMLButtonElement | null>(null);
   const onToggleHideExcludedRef = useRef(onToggleHideExcluded);
   onToggleHideExcludedRef.current = onToggleHideExcluded;
   // Read from inside the POI effect below instead of adding onSelectPoi to
-  // its deps - the marker layer only needs rebuilding when the POIs
-  // themselves change, not on every render a new inline callback comes in.
+  // its deps - the markers only need rebuilding when the POIs themselves
+  // change, not on every render a new inline callback comes in.
   const onSelectPoiRef = useRef(onSelectPoi);
   onSelectPoiRef.current = onSelectPoi;
   const onSelectWaypointRef = useRef(onSelectWaypoint);
@@ -217,113 +264,128 @@ export function MapView({
 
     // Default view before a route is loaded. Fixed to Düsseldorf for now;
     // centering on the signed-in user's home location is a later step.
-    const map = L.map(containerRef.current, { attributionControl: true, zoomControl: false }).setView(
-      [51.2277, 6.7735],
-      12,
-    );
-    L.control.zoom({ position: "bottomright" }).addTo(map);
+    const map = new MapLibreMap({
+      container: containerRef.current,
+      style: MAP_STYLE_URL,
+      center: [6.7735, 51.2277],
+      zoom: DEFAULT_ZOOM,
+      maxZoom: MAX_ZOOM,
+      // North stays up, as on a paper map: planning has no use for a turned or
+      // tilted view, and a turned one is easy to get by accident on a trackpad.
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+    });
+    map.touchZoomRotate.disableRotation();
+    map.keyboard.disableRotation();
+    map.addControl(new NavigationControl({ showCompass: false }), "bottom-right");
 
     // A custom control next to the zoom buttons - only shown once a route
     // is loaded (toggled in the route effect below, not here, since that's
     // where the current route's bounds are actually known).
-    const FitRouteControl = L.Control.extend({
-      onAdd: () => {
-        const button = L.DomUtil.create("button", "map-fit-route-btn");
-        button.type = "button";
-        button.title = t("map.zoomToRoute");
-        button.setAttribute("aria-label", t("map.zoomToRoute"));
-        button.innerHTML =
-          '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
-          '<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/>' +
-          "</svg>";
-        button.hidden = true;
-        L.DomEvent.disableClickPropagation(button);
-        button.addEventListener("click", () => {
-          if (routeBoundsRef.current) map.fitBounds(routeBoundsRef.current, { padding: [40, 40] });
-        });
-        fitButtonRef.current = button;
-        return button;
-      },
+    const fitButton = mapButton(
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
+        '<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/>' +
+        "</svg>",
+    );
+    fitButton.title = t("map.zoomToRoute");
+    fitButton.setAttribute("aria-label", t("map.zoomToRoute"));
+    fitButton.addEventListener("click", () => {
+      if (routeBoundsRef.current) map.fitBounds(routeBoundsRef.current, { padding: FIT_PADDING });
     });
-    new FitRouteControl({ position: "bottomright" }).addTo(map);
+    map.addControl(new ButtonControl(fitButton), "bottom-right");
+    fitButtonRef.current = fitButton;
 
     // Toggles whether unticked points are drawn at all; its icon and title
     // follow the current state (set in the effect below), and it only shows
     // once there are points.
-    const HideExcludedControl = L.Control.extend({
-      onAdd: () => {
-        const button = L.DomUtil.create("button", "map-fit-route-btn");
-        button.type = "button";
-        button.hidden = true;
-        L.DomEvent.disableClickPropagation(button);
-        button.addEventListener("click", () => onToggleHideExcludedRef.current?.());
-        hideButtonRef.current = button;
-        return button;
-      },
-    });
-    new HideExcludedControl({ position: "bottomright" }).addTo(map);
+    const hideButton = mapButton("");
+    hideButton.addEventListener("click", () => onToggleHideExcludedRef.current?.());
+    map.addControl(new ButtonControl(hideButton), "bottom-right");
+    hideButtonRef.current = hideButton;
 
-    // Standard OSM tiles, darkened with a CSS filter (see .map-tiles-dark in
-    // styles.css) rather than a separate dark-tile provider: CARTO's free
-    // dark basemap now needs an API key to drop its watermark, and this
-    // needs neither a key nor a second data source.
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap contributors",
-      maxZoom: 19,
-      className: "map-tiles-dark",
-    }).addTo(map);
+    map.on("load", () => {
+      addRouteLayers(map, routeDataRef.current, connectorDataRef.current);
+      styleLoadedRef.current = true;
+    });
+
+    // A click on the map itself, not on a point, closes the open popup.
+    map.on("click", (event) => {
+      const target = event.originalEvent.target as Element | null;
+      if (target?.closest(".maplibregl-marker, .maplibregl-popup")) return;
+      popupRef.current?.popup.remove();
+    });
 
     mapRef.current = map;
-    routeLayerRef.current = L.layerGroup().addTo(map);
-    poiLayerRef.current = L.layerGroup().addTo(map);
-    waypointLayerRef.current = L.layerGroup().addTo(map);
 
     // The container's real size can settle after this runs (web fonts loading,
-    // flex layout reflow), and Leaflet has no way to notice on its own, it
-    // just keeps rendering at whatever size it measured on creation.
-    const resizeObserver = new ResizeObserver(() => map.invalidateSize());
+    // flex layout reflow), and MapLibre only watches the window on its own.
+    const resizeObserver = new ResizeObserver(() => map.resize());
     resizeObserver.observe(containerRef.current);
 
     return () => {
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
+      styleLoadedRef.current = false;
+      markersRef.current.clear();
+      waypointMarkersRef.current.clear();
+      popupRef.current = null;
     };
   }, []);
 
+  // Opens the popup of a point, or closes it when it is already open.
+  const togglePopup = useRef(
+    (map: MapLibreMap, id: string, lngLat: [number, number], offset: number, width: PopupWidth, build: () => HTMLElement) => {
+      const open = popupRef.current;
+      if (open) {
+        open.popup.remove();
+        if (open.id === id) return;
+      }
+      const popup = new Popup({ offset, anchor: "bottom", closeOnClick: false, focusAfterOpen: false, maxWidth: "none" })
+        .setLngLat(lngLat)
+        .setDOMContent(sizePopupContent(map, build(), width))
+        .addTo(map);
+      popup.on("close", () => {
+        if (popupRef.current?.popup === popup) popupRef.current = null;
+      });
+      popupRef.current = { id, popup };
+      requestAnimationFrame(() => panPopupIntoView(map, popup));
+    },
+  ).current;
+
   useEffect(() => {
     const map = mapRef.current;
-    const layer = routeLayerRef.current;
-    if (!map || !layer) return;
-
-    layer.clearLayers();
+    if (!map) return;
 
     // Each recorded segment gets its own line, never connected to the next:
     // a segment break is a real gap in the ride, not a road the rider took.
-    const segmentLines = route
-      .filter((segment) => segment.length > 1)
-      .map((segment) => {
-        // A soft wide halo under the actual line: a plain 3px stroke got lost
-        // against the map tiles, especially over busy or light-toned areas.
-        L.polyline(segment, { color: "#ff8f6b", weight: 10, opacity: 0.28 }).addTo(layer);
-        return L.polyline(segment, { color: "#ff8f6b", weight: 5, opacity: 1 }).addTo(layer);
-      });
+    const segments = route.filter((segment) => segment.length > 1);
+    routeDataRef.current = {
+      type: "FeatureCollection",
+      features: segments.map((segment) => ({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates: segment.map(([lat, lon]) => [lon, lat]) },
+      })),
+    };
+    if (styleLoadedRef.current) (map.getSource(ROUTE_SOURCE) as GeoJSONSource | undefined)?.setData(routeDataRef.current);
 
-    if (segmentLines.length > 0) {
-      const bounds = segmentLines[0].getBounds();
-      for (const line of segmentLines.slice(1)) bounds.extend(line.getBounds());
-      map.fitBounds(bounds, { padding: [40, 40] });
+    if (segments.length > 0) {
+      const bounds = new LngLatBounds();
+      for (const segment of segments) for (const [lat, lon] of segment) bounds.extend([lon, lat]);
+      map.fitBounds(bounds, { padding: FIT_PADDING, animate: false });
       routeBoundsRef.current = bounds;
     } else {
       routeBoundsRef.current = null;
     }
 
-    if (fitButtonRef.current) fitButtonRef.current.hidden = segmentLines.length === 0;
+    setControlHidden(fitButtonRef.current, segments.length === 0);
   }, [route]);
 
-  // The fit button is built once, imperatively, by Leaflet's own control
-  // API (not JSX) - it doesn't re-render on its own when the language
-  // changes, so its title needs reapplying here instead.
+  // The fit button is built once, imperatively (not JSX) - it doesn't
+  // re-render on its own when the language changes, so its title needs
+  // reapplying here instead.
   useEffect(() => {
     const button = fitButtonRef.current;
     if (!button) return;
@@ -335,7 +397,7 @@ export function MapView({
     const button = hideButtonRef.current;
     if (!button) return;
     const label = t(hideExcluded ? "map.showExcluded" : "map.hideExcluded");
-    button.hidden = pois.length === 0;
+    setControlHidden(button, pois.length === 0);
     button.title = label;
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-pressed", String(hideExcluded));
@@ -344,64 +406,75 @@ export function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
-    const layer = poiLayerRef.current;
-    if (!map || !layer) return;
+    if (!map) return;
 
-    layer.clearLayers();
+    for (const marker of markersRef.current.values()) marker.remove();
     markersRef.current.clear();
+    const connectors: GeoJSON.Feature[] = [];
 
     for (const poi of pois) {
       // Faded, not hidden, for a POI the rider unchecked in the list - still
       // there to reconsider, just clearly not going into the export.
       const excluded = excludedIds?.has(poi.id) ?? false;
       if (excluded && hideExcluded) continue;
-      const fade = excluded ? 0.35 : 1;
 
       // The path from the route to this POI: a straight beeline unless
       // is_routed says a real bike route was found for it instead. Dashed
       // for the beeline, since it's an approximation worth reading as one
       // (and doubles as a way to see where free-tier connectors land);
       // solid for a real routed path.
-      L.polyline(poi.connector_path, {
-        color: "#ffbd6b",
-        weight: poi.is_routed ? 3 : 2,
-        opacity: 0.85 * fade,
-        dashArray: poi.is_routed ? undefined : "2 6",
-      }).addTo(layer);
+      if (poi.connector_path.length > 1) {
+        connectors.push({
+          type: "Feature",
+          properties: { routed: poi.is_routed, opacity: 0.85 * (excluded ? 0.35 : 1) },
+          geometry: { type: "LineString", coordinates: poi.connector_path.map(([lat, lon]) => [lon, lat]) },
+        });
+      }
 
       const typeId = typeOverrides[poi.id] ?? poi.category_id;
-      const popupOptions = poi.opening_hours || poi.hours_week ? POPUP_OPTIONS_WIDE : POPUP_OPTIONS;
-      const marker = L.marker([poi.lat, poi.lon], { icon: poiDivIcon(poi, excluded, typeId) })
-        .bindPopup(
-          onOpen(map, popupOptions, () => poiPopup(poi, typeId, t, i18n.language)),
-          // Room for the week chart; a point without hours keeps the narrow popup.
-          popupOptions,
-        )
-        .on("click", () => onSelectPoiRef.current?.(poi))
-        .addTo(layer);
+      // Room for the week chart; a point without hours keeps the narrow popup.
+      const width = poi.opening_hours || poi.hours_week ? POPUP_WIDTH_WIDE : POPUP_WIDTH;
+      const element = poiMarkerElement(poi, excluded, typeId);
+      element.addEventListener("click", (event) => {
+        event.stopPropagation();
+        togglePopup(map, poi.id, [poi.lon, poi.lat], POPUP_OFFSET_POI, width, () =>
+          poiPopup(poi, typeId, t, i18n.language),
+        );
+        onSelectPoiRef.current?.(poi);
+      });
+      const marker = new Marker({ element }).setLngLat([poi.lon, poi.lat]).addTo(map);
       markersRef.current.set(poi.id, marker);
     }
-  }, [pois, excludedIds, hideExcluded, typeOverrides, i18n.language, t]);
+
+    connectorDataRef.current = { type: "FeatureCollection", features: connectors };
+    if (styleLoadedRef.current) {
+      (map.getSource(CONNECTOR_SOURCE) as GeoJSONSource | undefined)?.setData(connectorDataRef.current);
+    }
+  }, [pois, excludedIds, hideExcluded, typeOverrides, i18n.language, t, togglePopup]);
 
   // The waypoints the file came with, drawn apart from the found points (a
   // flag in a light square) so they read as reference marks, not results.
   useEffect(() => {
     const map = mapRef.current;
-    const layer = waypointLayerRef.current;
-    if (!map || !layer) return;
-    layer.clearLayers();
+    if (!map) return;
+    for (const marker of waypointMarkersRef.current.values()) marker.remove();
     waypointMarkersRef.current.clear();
     for (const waypoint of waypoints) {
       const excluded = excludedIds?.has(waypoint.id) ?? false;
       if (excluded && hideExcluded) continue;
       const typeId = typeOverrides[waypoint.id] ?? waypoint.fixedType ?? WAYPOINT_TYPE.id;
-      const marker = L.marker([waypoint.lat, waypoint.lon], { icon: waypointDivIcon(typeId, excluded), zIndexOffset: 500 })
-        .bindPopup(onOpen(map, POPUP_OPTIONS, () => waypointPopup(waypoint, typeId, t)), POPUP_OPTIONS)
-        .on("click", () => onSelectWaypointRef.current?.(waypoint))
-        .addTo(layer);
+      const element = waypointMarkerElement(typeId, excluded);
+      element.addEventListener("click", (event) => {
+        event.stopPropagation();
+        togglePopup(map, waypoint.id, [waypoint.lon, waypoint.lat], POPUP_OFFSET_WAYPOINT, POPUP_WIDTH, () =>
+          waypointPopup(waypoint, typeId, t),
+        );
+        onSelectWaypointRef.current?.(waypoint);
+      });
+      const marker = new Marker({ element }).setLngLat([waypoint.lon, waypoint.lat]).addTo(map);
       waypointMarkersRef.current.set(waypoint.id, marker);
     }
-  }, [waypoints, excludedIds, hideExcluded, typeOverrides, i18n.language, t]);
+  }, [waypoints, excludedIds, hideExcluded, typeOverrides, i18n.language, t, togglePopup]);
 
   // Mirrors the hovered list card and the clicked-and-selected one on the
   // map, each with its own look: a hover follows the mouse, a selection stays
@@ -410,8 +483,8 @@ export function MapView({
     for (const markers of [markersRef.current, waypointMarkersRef.current]) {
       for (const [id, marker] of markers) {
         const element = marker.getElement();
-        element?.classList.toggle("hovered", id === hoveredId);
-        element?.classList.toggle("selected", id === selectedId);
+        element.classList.toggle("hovered", id === hoveredId);
+        element.classList.toggle("selected", id === selectedId);
       }
     }
   }, [hoveredId, selectedId, pois, waypoints, excludedIds, hideExcluded, typeOverrides]);
@@ -419,7 +492,7 @@ export function MapView({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusRequest) return;
-    map.setView([focusRequest.lat, focusRequest.lon], Math.max(map.getZoom(), FOCUS_ZOOM));
+    map.easeTo({ center: [focusRequest.lon, focusRequest.lat], zoom: Math.max(map.getZoom(), FOCUS_ZOOM) });
 
     const el = (markersRef.current.get(focusRequest.id) ?? waypointMarkersRef.current.get(focusRequest.id))?.getElement();
     if (!el) return;
@@ -434,4 +507,87 @@ export function MapView({
   }, [focusRequest]);
 
   return <div ref={containerRef} style={{ width: "100%", height: "100%" }} />;
+}
+
+const ROUTE_SOURCE = "route";
+const CONNECTOR_SOURCE = "connectors";
+const EMPTY_COLLECTION: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
+
+// The route and the paths to the points, on top of the basemap. The paths go
+// over the route, as before; the points themselves are HTML markers above both.
+function addRouteLayers(map: MapLibreMap, route: GeoJSON.FeatureCollection, connectors: GeoJSON.FeatureCollection): void {
+  map.addSource(ROUTE_SOURCE, { type: "geojson", data: route });
+  map.addSource(CONNECTOR_SOURCE, { type: "geojson", data: connectors });
+  const round = { "line-cap": "round", "line-join": "round" } as const;
+  // A soft wide halo under the actual line: a plain thin stroke got lost
+  // against the map, especially over busy areas.
+  map.addLayer({
+    id: "route-halo",
+    type: "line",
+    source: ROUTE_SOURCE,
+    layout: round,
+    paint: { "line-color": ROUTE_COLOR, "line-width": 10, "line-opacity": 0.28 },
+  });
+  map.addLayer({
+    id: "route-line",
+    type: "line",
+    source: ROUTE_SOURCE,
+    layout: round,
+    paint: { "line-color": ROUTE_COLOR, "line-width": 5 },
+  });
+  map.addLayer({
+    id: "connector-routed",
+    type: "line",
+    source: CONNECTOR_SOURCE,
+    filter: ["==", ["get", "routed"], true],
+    layout: round,
+    paint: { "line-color": CONNECTOR_COLOR, "line-width": 3, "line-opacity": ["get", "opacity"] },
+  });
+  map.addLayer({
+    id: "connector-beeline",
+    type: "line",
+    source: CONNECTOR_SOURCE,
+    filter: ["!=", ["get", "routed"], true],
+    paint: {
+      "line-color": CONNECTOR_COLOR,
+      "line-width": 2,
+      "line-opacity": ["get", "opacity"],
+      // In line widths: short dashes with wide gaps, read as dots.
+      "line-dasharray": [1, 3],
+    },
+  });
+}
+
+// A round map button in the look of the zoom buttons.
+function mapButton(innerHTML: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "map-fit-route-btn";
+  button.innerHTML = innerHTML;
+  return button;
+}
+
+// Shows or hides a button together with the control box around it, so a
+// hidden one leaves no gap in the column of controls.
+function setControlHidden(button: HTMLButtonElement | null, hidden: boolean): void {
+  if (!button) return;
+  button.hidden = hidden;
+  if (button.parentElement) button.parentElement.hidden = hidden;
+}
+
+class ButtonControl implements IControl {
+  private container: HTMLElement | null = null;
+  constructor(private readonly button: HTMLButtonElement) {}
+  onAdd(): HTMLElement {
+    const container = document.createElement("div");
+    container.className = "maplibregl-ctrl map-button-ctrl";
+    container.hidden = this.button.hidden;
+    container.append(this.button);
+    this.container = container;
+    return container;
+  }
+  onRemove(): void {
+    this.container?.remove();
+    this.container = null;
+  }
 }
