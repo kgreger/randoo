@@ -18,9 +18,11 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import type { LatLon, RouteWaypoint } from "../lib/gpxPreview";
 import type { Poi } from "../lib/api";
 import { buildHoursPanel } from "../lib/hoursChart";
+import { setMapLanguage } from "../lib/mapLanguage";
 import { poiBadges } from "../lib/poiBadges";
 import { popupContent } from "../lib/popupContent";
 import { WAYPOINT_TYPE, categoryById, pointTypeById } from "../lib/categories";
+import type { SupportedLanguage } from "../i18n";
 
 // MapLibre looks for its worker next to its own module, which is not where the
 // bundler puts it; this points it at the copy the bundler emits.
@@ -242,6 +244,11 @@ export function MapView({
   onSelectWaypoint,
 }: Props) {
   const { t, i18n } = useTranslation();
+  const mapLanguage = (i18n.resolvedLanguage ?? "en") as SupportedLanguage;
+  // Read once the style arrives, which can be after a change of language.
+  const labelsReadyRef = useRef(false);
+  const mapLanguageRef = useRef(mapLanguage);
+  mapLanguageRef.current = mapLanguage;
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   // The route and the paths to the points are drawn by MapLibre itself, as
@@ -322,6 +329,13 @@ export function MapView({
     map.addControl(new ButtonControl(hideButton), "bottom-right");
     hideButtonRef.current = hideButton;
 
+    // Before the first tiles are drawn, so no label shows in another language
+    // first.
+    map.on("style.load", () => {
+      labelsReadyRef.current = true;
+      setMapLanguage(map, mapLanguageRef.current);
+    });
+
     map.on("load", () => {
       addRouteLayers(map, routeDataRef.current, connectorDataRef.current);
       styleLoadedRef.current = true;
@@ -346,6 +360,7 @@ export function MapView({
       map.remove();
       mapRef.current = null;
       styleLoadedRef.current = false;
+      labelsReadyRef.current = false;
       markersRef.current.clear();
       waypointMarkersRef.current.clear();
       popupRef.current = null;
@@ -400,6 +415,11 @@ export function MapView({
 
     setControlHidden(fitButtonRef.current, segments.length === 0);
   }, [route]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && labelsReadyRef.current) setMapLanguage(map, mapLanguage);
+  }, [mapLanguage]);
 
   // The fit button is built once, imperatively (not JSX) - it doesn't
   // re-render on its own when the language changes, so its title needs
