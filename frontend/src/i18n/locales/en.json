@@ -96,6 +96,7 @@
     "rest": "Shelter, rest & services"
   },
   "badges": {
+    "always_open": "24/7",
     "shop": "with shop",
     "fee": "paid",
     "unchecked": "drinking water unchecked",

@@ -108,7 +108,8 @@ A `tourism=alpine_hut` is staffed (`hut_staffed`) when it is not `self_service=y
 
 - `opening_hours` is passed through as the raw string and appended to the comment in the GPX export. For premium searches the list and the map also show it as a week chart, parsed by the weekly data build (see [opening-hours.md](opening-hours.md)). It is not evaluated ("open now") yet.
 - For the kinds of place where being open matters (`HOURS_MATTER` in `categories.py`: restaurants, fast food, snack bars, cafés, ice cream, bakeries, butchers, supermarkets, kiosks, small shops, fuel stations, bike shops, pharmacies) the list shows "Opening hours unknown" when OpenStreetMap has none. About 30 to 60 percent of these places have hours mapped, so the note is common. The flag is `hours` in `taxonomy.json`.
-- A whitelist of tags (`ATTRIBUTE_KEYS`: `drinking_water`, `fee`, `shop`, `access`, `seasonal`) is returned as `PoiOut.attributes`. The frontend shows short badges from them (`lib/poiBadges.ts`):
+- A whitelist of tags (`ATTRIBUTE_KEYS`: `drinking_water`, `fee`, `shop`, `access`, `seasonal`) is returned as `PoiOut.attributes`. The frontend shows short badges from them and from the opening hours (`lib/poiBadges.ts`):
+  - `always_open` ("24/7"): open around the clock every day, from the parsed week in premium searches, else from the values `24/7` and `Mo-Su 00:00-24:00` as mapped (`lib/alwaysOpen.ts`). Seasonal hours and hours with a comment do not count.
   - `shop`: a fuel station with a shop (`shop` set and not `no`)
   - `fee`: `fee=yes`
   - `unchecked`: a `spring` without `drinking_water=yes`

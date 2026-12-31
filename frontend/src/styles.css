@@ -1826,6 +1826,12 @@ button {
   color: var(--ink-muted);
 }
 
+.poi-badge-always_open {
+  background: rgba(126, 217, 167, 0.16);
+  color: #9be5bd;
+  font-weight: 600;
+}
+
 .poi-badge-unchecked {
   background: rgba(255, 196, 107, 0.14);
   color: #ffd08a;
