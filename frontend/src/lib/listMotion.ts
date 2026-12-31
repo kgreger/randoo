@@ -20,6 +20,8 @@ const GHOST_CLASS = "leaving-ghost";
 export interface ListSnapshot {
   tops: Map<Element, number>;
   leaving: { element: HTMLElement; ghost: HTMLElement; top: number }[];
+  /** An earlier gap was still closing. */
+  moving: boolean;
 }
 
 const closing = new WeakMap<Element, Animation>();
@@ -57,7 +59,7 @@ function springUp(shift: number): { keyframes: Keyframe[]; duration: number } {
  * taken before the rows change, naming the cards about to go. */
 export function snapshotList(list: HTMLElement, isLeaving: (row: HTMLElement) => boolean): ListSnapshot {
   const origin = list.getBoundingClientRect().top + list.clientTop - list.scrollTop;
-  const snapshot: ListSnapshot = { tops: new Map(), leaving: [] };
+  const snapshot: ListSnapshot = { tops: new Map(), leaving: [], moving: false };
   for (const row of rowsOf(list)) {
     const rect = row.getBoundingClientRect();
     const top = rect.top - origin;
@@ -80,7 +82,11 @@ export function snapshotList(list: HTMLElement, isLeaving: (row: HTMLElement) =>
   }
   // Whatever still moves ends here: scrolling to a row must see its final
   // place, and the new motion starts from the places noted above.
-  for (const row of snapshot.tops.keys()) closing.get(row)?.cancel();
+  for (const row of snapshot.tops.keys()) {
+    const motion = closing.get(row);
+    if (motion?.playState === "running") snapshot.moving = true;
+    motion?.cancel();
+  }
   return snapshot;
 }
 
@@ -109,6 +115,9 @@ export function animateFrom(list: HTMLElement, snapshot: ListSnapshot): void {
     if (Math.abs(shift) < 1) continue;
     const { keyframes, duration } = springUp(shift);
     // Held in place until the card is gone, so the gap is seen before it closes.
-    closing.set(row, row.animate(keyframes, { duration, delay: LEAVE_MS, fill: "backwards" }));
+    // Not when cards go in quick succession: the gaps would add up and push the
+    // next card out of sight.
+    const delay = snapshot.moving ? 0 : LEAVE_MS;
+    closing.set(row, row.animate(keyframes, { duration, delay, fill: "backwards" }));
   }
 }
