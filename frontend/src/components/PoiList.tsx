@@ -534,9 +534,17 @@ function TypeFilterMenu({
   const width = 230;
   const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
   const allShown = hiddenTypes.size === 0;
+  // On the side of the button with more room (below, unless that is tight), and
+  // never taller than that room: the menu scrolls instead.
+  const roomBelow = window.innerHeight - rect.bottom - 14;
+  const roomAbove = rect.top - 14;
+  const place =
+    roomBelow >= 280 || roomBelow >= roomAbove
+      ? { top: rect.bottom + 6, maxHeight: roomBelow }
+      : { bottom: window.innerHeight - rect.top + 6, maxHeight: roomAbove };
 
   return createPortal(
-    <div className="type-menu" ref={menuRef} role="menu" style={{ left, top: rect.bottom + 6, width }}>
+    <div className="type-menu" ref={menuRef} role="menu" style={{ left, width, ...place }}>
       <button className="type-menu-item" role="menuitemcheckbox" aria-checked={allShown} onClick={() => onToggle(null)}>
         <span className="type-menu-all">{t("poiList.filterAll")}</span>
         {allShown && <Check size={14} strokeWidth={2.4} aria-hidden="true" />}
