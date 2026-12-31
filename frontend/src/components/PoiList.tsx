@@ -8,7 +8,7 @@ import type { RouteWaypoint } from "../lib/gpxPreview";
 import { ASSIGNABLE_TYPES, WAYPOINT_TYPE, categoryById, pointTypeById } from "../lib/categories";
 import { poiTypeId, waypointTypeId } from "../lib/pointTypes";
 import { isStackedLayout } from "../lib/layout";
-import { animateFrom, snapshotList, type ListSnapshot } from "../lib/listMotion";
+import { LIST_MOTION_MS, animateFrom, snapshotList, type ListSnapshot } from "../lib/listMotion";
 import { poiBadges } from "../lib/poiBadges";
 import { buildHoursPanel } from "../lib/hoursChart";
 
@@ -338,7 +338,16 @@ export function PoiList({
   useLayoutEffect(() => {
     if (!selectedId || isStackedLayout()) return;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-poi-id="${CSS.escape(selectedId)}"]`);
-    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!el) return;
+    const scroll = () => el.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!beforeLeaving.current) {
+      scroll();
+      return;
+    }
+    // Picked because the row before it leaves: the list stays put until the gap
+    // has closed, or the rows would already move up while the card fades.
+    const timer = window.setTimeout(scroll, LIST_MOTION_MS);
+    return () => window.clearTimeout(timer);
   }, [selectedId]);
 
   useLayoutEffect(() => {
