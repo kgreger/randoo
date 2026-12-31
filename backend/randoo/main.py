@@ -124,7 +124,9 @@ async def _find_pois(
         keep_to_m = length_m * (1 - skip_end_pct / 100)
         search_segments = geometry.trim_route(segments, keep_from_m, length_m - keep_to_m)
     pois = await _query_pois(tier, search_segments, radius_m, selected)
-    ranked = poi_filter.filter_and_rank(pois, segments, radius_m)
+    # Measuring thousands of points against a long route takes seconds of
+    # computing; in a thread, other riders' requests are answered meanwhile.
+    ranked = await asyncio.to_thread(poi_filter.filter_and_rank, pois, segments, radius_m)
     if skip_start_pct or skip_end_pct:
         ranked = [r for r in ranked if keep_from_m <= r.distance_along_route_m <= keep_to_m]
 

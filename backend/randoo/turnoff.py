@@ -26,7 +26,7 @@ from typing import Protocol
 
 from . import config
 from .entitlements import PREMIUM
-from .geometry import local_crs_transformer
+from .geometry import clip_near, local_crs_transformer
 from .gpx import Point
 from .overpass import Poi
 from .poi_filter import Connector
@@ -88,6 +88,10 @@ _ROUTE_BEYOND_M = 35.0
 # one contended request is allowed to wait its turn.
 _REQUEST_TIMEOUT_S = 30.0
 
+# Loading the certificates takes longer than everything else about opening a
+# client, and one is opened per POI, so they are loaded once.
+_SSL_CONTEXT = httpx.create_ssl_context()
+
 
 class TurnoffLocator(Protocol):
     async def refine(
@@ -119,7 +123,7 @@ class BRouterTurnoffLocator:
             return fallback
         candidates = _candidate_points(segments, meeting_point)
 
-        async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT_S) as client:
+        async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT_S, verify=_SSL_CONTEXT) as client:
             results = await asyncio.gather(
                 *(self._route_candidate(client, candidate, offset_m, poi) for candidate, offset_m in candidates)
             )
@@ -196,6 +200,10 @@ def _trim_to_route_departure(connector: Connector, segments: list[list[Point]]) 
     if len(path) < 2:
         return connector
 
+    # Only the track near the path can count as "on the route", and projecting
+    # a whole long route for every single POI would keep the server busy.
+    segments = clip_near(segments, path, _ON_ROUTE_TOLERANCE_M)
+
     # One shared projection for both the track and the routed path - each
     # built in its own local CRS, distances between the two would be
     # meaningless even where the numbers happen to look plausible.
@@ -245,7 +253,7 @@ def _candidate_points(
     """
     candidates = [(center, 0.0)]
     last_kept = center
-    for segment in segments:
+    for segment in clip_near(segments, [center], window_m):
         for point in segment:
             _, _, from_center = _GEOD.inv(center.lon, center.lat, point.lon, point.lat)
             if from_center > window_m:
