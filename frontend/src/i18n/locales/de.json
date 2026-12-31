@@ -95,6 +95,14 @@
     "lodging": "Schlafen",
     "rest": "Schutz, Rast & Service"
   },
+  "properties": {
+    "no_shop": "Ohne Shop",
+    "water_unchecked": "Trinkwasser ungeprüft",
+    "fee": "Kostenpflichtig",
+    "seasonal": "Nur saisonal",
+    "not_always_open": "Nicht 24/7",
+    "hours_unknown": "Öffnungszeiten unbekannt"
+  },
   "badges": {
     "always_open": "24/7",
     "shop": "mit Shop",
@@ -124,8 +132,9 @@
   },
   "poiList": {
     "filterAll": "Alle",
-    "filter": "Typen filtern",
-    "filterActive": "Filter aktiv, Typen sind ausgeblendet",
+    "filter": "Punkte filtern",
+    "filterActive": "Filter aktiv, Punkte sind ausgeblendet",
+    "alwaysIncluded": "Kontrollpunkte und Wegpunkte aus der Datei bleiben immer dabei",
     "title": "Punkte in der Nähe",
     "empty": "Punkte entlang deiner Route erscheinen hier.",
     "count": "{{included}}/{{total}}",
@@ -136,7 +145,7 @@
     "gapM": "{{m}} m",
     "hideExcluded": "Abgewählte Punkte ausblenden",
     "showExcluded": "Abgewählte Punkte einblenden",
-    "allHidden": "Alle Punkte sind abgewählt und ausgeblendet.",
+    "allHidden": "Alle Punkte sind ausgeblendet.",
     "hiddenBetween_one": "{{count}} Punkt ausgeblendet",
     "hiddenBetween_other": "{{count}} Punkte ausgeblendet",
     "waypointFromFile": "Wegpunkt aus der Datei",

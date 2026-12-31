@@ -95,6 +95,14 @@
     "lodging": "Sleeping",
     "rest": "Shelter, rest & services"
   },
+  "properties": {
+    "no_shop": "Without shop",
+    "water_unchecked": "Drinking water unchecked",
+    "fee": "Paid",
+    "seasonal": "Seasonal only",
+    "not_always_open": "Not 24/7",
+    "hours_unknown": "Opening hours unknown"
+  },
   "badges": {
     "always_open": "24/7",
     "shop": "with shop",
@@ -124,8 +132,9 @@
   },
   "poiList": {
     "filterAll": "All",
-    "filter": "Filter types",
-    "filterActive": "Filter on, some types are hidden",
+    "filter": "Filter points",
+    "filterActive": "Filter on, some points are hidden",
+    "alwaysIncluded": "Control points and waypoints from the file always stay",
     "title": "Nearby points",
     "empty": "Points along your route will show up here.",
     "count": "{{included}}/{{total}}",
@@ -136,7 +145,7 @@
     "gapM": "{{m}} m",
     "hideExcluded": "Hide unticked points",
     "showExcluded": "Show unticked points",
-    "allHidden": "All points are unticked and hidden.",
+    "allHidden": "All points are hidden.",
     "hiddenBetween_one": "{{count}} point hidden",
     "hiddenBetween_other": "{{count}} points hidden",
     "waypointFromFile": "Waypoint from the file",

@@ -32,7 +32,8 @@ import { isStackedLayout } from "./lib/layout";
 import { parseGpxCourseName, parseGpxPreview, parseGpxWaypoints, type LatLon, type RouteWaypoint } from "./lib/gpxPreview";
 import { deviceFromUser } from "./lib/devices";
 import { fileBaseName } from "./lib/fileName";
-import { countTypes, poiTypeId, waypointTypeId } from "./lib/pointTypes";
+import { countProperties, poiProperties, propertyKey } from "./lib/poiProperties";
+import { countTypes, isControlPoi, poiTypeId } from "./lib/pointTypes";
 import { createPlan, updatePlan, type LoadedPlan, type PlanSummary } from "./lib/plans";
 import { supabase } from "./lib/supabase";
 import { useAuth } from "./lib/useAuth";
@@ -179,9 +180,11 @@ export default function App() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [hideExcluded, setHideExcluded] = useState(false);
-  // The types hidden from list and map. A view only: it changes neither the
-  // selection nor the export.
+  // The types whose points are hidden from list and map, and the properties of a
+  // type (see propertyKey). A view only: it changes neither the selection nor
+  // the export.
   const [hiddenTypes, setHiddenTypes] = useState(new Set<string>());
+  const [hiddenProperties, setHiddenProperties] = useState(new Set<string>());
   // Set while the rider is asked to confirm a search that drops points
   // already found, with how many of each category would go.
   const [searchWarning, setSearchWarning] = useState<{ categoryId: string; count: number }[] | null>(null);
@@ -235,6 +238,53 @@ export default function App() {
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
   }, [menuOpen]);
+
+  // Control points always stay: those the rider set by hand and all waypoints
+  // of the file. One unticked before it became a control point, or in an older
+  // plan, counts as ticked.
+  const excludedIds = useMemo(() => {
+    const ids = new Set(excludedPoiIds);
+    for (const waypoint of waypoints) ids.delete(waypoint.id);
+    for (const poi of foundPois) if (isControlPoi(poi, typeOverrides)) ids.delete(poi.id);
+    return ids;
+  }, [excludedPoiIds, waypoints, foundPois, typeOverrides]);
+  const filterablePois = useMemo(
+    () => foundPois.filter((poi) => !isControlPoi(poi, typeOverrides)),
+    [foundPois, typeOverrides],
+  );
+  // The types present among the points, and which of them are hidden (a type
+  // can disappear when points are re-typed, so only those present count).
+  const typeCounts = useMemo(
+    () => countTypes(filterablePois.map((poi) => poiTypeId(poi, typeOverrides))),
+    [filterablePois, typeOverrides],
+  );
+  const propertyCounts = useMemo(() => countProperties(foundPois, typeOverrides), [foundPois, typeOverrides]);
+  // Only what is present counts as hidden.
+  const hiddenTypesNow = useMemo(
+    () => new Set(typeCounts.map((entry) => entry.typeId).filter((typeId) => hiddenTypes.has(typeId))),
+    [typeCounts, hiddenTypes],
+  );
+  const hiddenPropertiesNow = useMemo(
+    () => new Set(propertyCounts.map((entry) => entry.key).filter((key) => hiddenProperties.has(key))),
+    [propertyCounts, hiddenProperties],
+  );
+  // The points the filter hides.
+  const filteredOutIds = useMemo(
+    () =>
+      new Set(
+        filterablePois
+          .filter(
+            (poi) =>
+              hiddenTypesNow.has(poiTypeId(poi, typeOverrides)) ||
+              poiProperties(poi, typeOverrides).some((property) => hiddenPropertiesNow.has(propertyKey(poi.category_id, property))),
+          )
+          .map((poi) => poi.id),
+      ),
+    [filterablePois, typeOverrides, hiddenTypesNow, hiddenPropertiesNow],
+  );
+  // What the export and a saved plan leave out: unticked or filtered out.
+  const leftOutIds = useMemo(() => Array.from(new Set([...excludedIds, ...filteredOutIds])), [excludedIds, filteredOutIds]);
+  const mapPois = useMemo(() => pois.filter((poi) => !filteredOutIds.has(poi.id)), [pois, filteredOutIds]);
 
   // Closing or reloading the tab with unsaved results: the browser asks
   // first, with its own fixed wording. Accounts that cannot save plans are
@@ -327,6 +377,7 @@ export default function App() {
     setTypeOverrides({});
     setHideExcluded(false);
     setHiddenTypes(new Set());
+    setHiddenProperties(new Set());
     setSelectedPoiId(null);
     setFiltersOpen(true);
     setSavedRouteId(null);
@@ -492,6 +543,7 @@ export default function App() {
       showPois(results.pois);
       if (results.routing) routeAll(results.searchId, results.pois.map((poi) => poi.id));
       setHiddenTypes(new Set());
+      setHiddenProperties(new Set());
       // The unticked points stay remembered (see excludedPoiIds), so a point
       // found again comes back unticked; only the highlighted one is reset.
       setSelectedPoiId(null);
@@ -560,7 +612,7 @@ export default function App() {
   function currentSignature() {
     return resultsSignature({
       poiIds: pois.map((poi) => poi.id),
-      excludedIds: Array.from(excludedPoiIds),
+      excludedIds: Array.from(new Set([...excludedPoiIds, ...filteredOutIds])),
       hideExcluded,
       categoryIds: searched?.categoryIds ?? [],
       radiusM: searched?.radiusM ?? radiusM,
@@ -585,7 +637,8 @@ export default function App() {
       categoryIds: searched.categoryIds,
       radiusM: searched.radiusM,
       pois,
-      excludedPoiIds: Array.from(excludedPoiIds),
+      // A plan does not keep the filter, so what it hides is saved as unticked.
+      excludedPoiIds: leftOutIds,
       hideExcluded,
       typeOverrides,
     };
@@ -685,7 +738,7 @@ export default function App() {
         pois,
         accessToken,
         courseName,
-        Array.from(excludedPoiIds),
+        leftOutIds,
         typeOverrides,
         deviceFromUser(user?.user_metadata),
         ignorePointLimit,
@@ -720,7 +773,7 @@ export default function App() {
       pois,
       accessToken,
       courseName,
-      Array.from(excludedPoiIds),
+      leftOutIds,
       typeOverrides,
       deviceFromUser(user?.user_metadata),
     );
@@ -772,46 +825,24 @@ export default function App() {
     [route, shownWaypoints],
   );
 
-  // The types present among the points, and which of them are hidden (a type
-  // can disappear when points are re-typed, so only those present count). The
-  // route's own start and end are not part of it: they always stay.
-  const typeCounts = useMemo(
-    () =>
-      countTypes([
-        ...foundPois.map((poi) => poiTypeId(poi, typeOverrides)),
-        ...waypointsOnRoute
-          .filter((waypoint) => waypoint.fixedType === undefined)
-          .map((waypoint) => waypointTypeId(waypoint, typeOverrides)),
-      ]),
-    [foundPois, waypointsOnRoute, typeOverrides],
-  );
-  const hiddenNow = new Set(typeCounts.map((entry) => entry.typeId).filter((typeId) => hiddenTypes.has(typeId)));
-  const isShown = (typeId: string) => !hiddenNow.has(typeId);
-  const hiddenKey = [...hiddenNow].sort().join("\n");
-  const mapPois = useMemo(
-    () => pois.filter((poi) => isShown(poiTypeId(poi, typeOverrides))),
-    // isShown follows hiddenKey; a new function each render would defeat the memo.
-    [pois, typeOverrides, hiddenKey],
-  );
-  const mapWaypoints = useMemo(
-    () =>
-      shownWaypoints.filter(
-        (waypoint) => waypoint.fixedType !== undefined || isShown(waypointTypeId(waypoint, typeOverrides)),
-      ),
-    [shownWaypoints, typeOverrides, hiddenKey],
-  );
-
-  // One type, or null for all at once: all shown becomes all hidden, anything
-  // else all shown.
+  // One type, or null for everything at once: all shown becomes all hidden,
+  // anything else all shown.
   function toggleType(typeId: string | null) {
-    setHiddenTypes((current) => {
-      const hidden = new Set([...current].filter((id) => typeCounts.some((entry) => entry.typeId === id)));
-      if (typeId === null) {
-        return hidden.size === 0 ? new Set(typeCounts.map((entry) => entry.typeId)) : new Set();
-      }
-      if (!hidden.delete(typeId)) hidden.add(typeId);
-      return hidden;
-    });
+    if (typeId === null) {
+      const allShown = hiddenTypesNow.size === 0 && hiddenPropertiesNow.size === 0;
+      setHiddenTypes(new Set(allShown ? typeCounts.map((entry) => entry.typeId) : []));
+      setHiddenProperties(new Set());
+      return;
+    }
+    const hidden = new Set(hiddenTypesNow);
+    if (!hidden.delete(typeId)) hidden.add(typeId);
+    setHiddenTypes(hidden);
+  }
+
+  function toggleProperty(key: string) {
+    const hidden = new Set(hiddenPropertiesNow);
+    if (!hidden.delete(key)) hidden.add(key);
+    setHiddenProperties(hidden);
   }
 
   const hasRoute = route.some((segment) => segment.length > 1);
@@ -825,7 +856,7 @@ export default function App() {
       <PoiList
         pois={foundPois}
         radiusM={radiusM}
-        excludedIds={excludedPoiIds}
+        excludedIds={excludedIds}
         hideExcluded={hideExcluded}
         onToggleHideExcluded={() => setHideExcluded((hidden) => !hidden)}
         selectedId={selectedPoiId}
@@ -839,20 +870,27 @@ export default function App() {
         onChangeType={changePointType}
         onHoverPoi={setHoveredPoiId}
         typeCounts={typeCounts}
-        hiddenTypes={hiddenNow}
+        hiddenTypes={hiddenTypesNow}
         onToggleType={toggleType}
+        propertyCounts={propertyCounts}
+        hiddenProperties={hiddenPropertiesNow}
+        onToggleProperty={toggleProperty}
+        filteredOutIds={filteredOutIds}
       />
     ),
     [
       foundPois,
       waypointsOnRoute,
       radiusM,
-      excludedPoiIds,
+      excludedIds,
       hideExcluded,
       selectedPoiId,
       typeOverrides,
       typeCounts,
-      hiddenKey,
+      propertyCounts,
+      hiddenTypesNow,
+      hiddenPropertiesNow,
+      filteredOutIds,
     ],
   );
 
@@ -1171,10 +1209,10 @@ export default function App() {
             <MapView
               route={route}
               pois={mapPois}
-              excludedIds={excludedPoiIds}
+              excludedIds={excludedIds}
               hideExcluded={hideExcluded}
               onToggleHideExcluded={() => setHideExcluded((hidden) => !hidden)}
-              waypoints={mapWaypoints}
+              waypoints={shownWaypoints}
               typeOverrides={typeOverrides}
               focusRequest={focusRequest}
               hoveredId={hoveredPoiId}
