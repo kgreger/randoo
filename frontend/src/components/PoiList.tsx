@@ -8,6 +8,7 @@ import type { RouteWaypoint } from "../lib/gpxPreview";
 import { ASSIGNABLE_TYPES, WAYPOINT_TYPE, categoryById, pointTypeById } from "../lib/categories";
 import { poiTypeId, waypointTypeId } from "../lib/pointTypes";
 import { isStackedLayout } from "../lib/layout";
+import { animateFrom, snapshotList, type ListSnapshot } from "../lib/listMotion";
 import { poiBadges } from "../lib/poiBadges";
 import { buildHoursPanel } from "../lib/hoursChart";
 
@@ -210,8 +211,11 @@ export function PoiList({
   function handleCheckboxChange(id: string, checked: boolean) {
     const anchor = selection.anchor !== null && visibleIds.includes(selection.anchor) ? selection.anchor : null;
     if (shiftOnCheckbox.current && anchor !== null) {
-      onSetExcluded(idsBetween(anchor, id).filter((candidate) => tickable.has(candidate)), !checked);
+      const ids = idsBetween(anchor, id).filter((candidate) => tickable.has(candidate));
+      if (!checked) prepareLeaving(ids);
+      onSetExcluded(ids, !checked);
     } else {
+      if (!checked) prepareLeaving([id]);
       onToggleExcluded(id);
     }
     setSelection((current) => ({ ...current, anchor: id }));
@@ -272,12 +276,18 @@ export function PoiList({
 
     if (e.key === " ") {
       if ((e.target as HTMLElement).closest("input, button")) return;
+      // Held down, the key would run through one point after the other.
+      if (e.repeat) {
+        e.preventDefault();
+        return;
+      }
       const picked = selection.ids.size > 0 ? [...selection.ids] : selectedId ? [selectedId] : [];
       const ids = picked.filter((id) => tickable.has(id));
       if (ids.length === 0) return;
       e.preventDefault();
       // Everything ticked becomes unticked, anything else ticked.
       const exclude = ids.every((id) => !excludedIds.has(id));
+      if (exclude) prepareLeaving(ids);
       onSetExcluded(ids, exclude);
       if (exclude && hideExcluded) pickNextAfter(ids);
       return;
@@ -302,6 +312,14 @@ export function PoiList({
     focusRow(row);
   }
   const listRef = useRef<HTMLDivElement>(null);
+  // The list as it was just before unticked rows dropped out of it.
+  const beforeLeaving = useRef<ListSnapshot | null>(null);
+
+  function prepareLeaving(ids: string[]) {
+    if (!hideExcluded || !listRef.current) return;
+    const leaving = new Set(ids);
+    beforeLeaving.current = snapshotList(listRef.current, (row) => leaving.has(row.dataset.poiId ?? ""));
+  }
 
   // A row picked on the map (or cleared) becomes the whole pick.
   useEffect(() => {
@@ -315,11 +333,19 @@ export function PoiList({
   // onSelectPoi) - scrolling it into view is what makes that selection
   // actually visible instead of happening off-screen in a long list. In the
   // stacked layout the map is what stays in view, so the page isn't moved.
-  useEffect(() => {
+  // A layout effect, so it aims at the row's final place and not at where the
+  // motion below starts from.
+  useLayoutEffect(() => {
     if (!selectedId || isStackedLayout()) return;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-poi-id="${CSS.escape(selectedId)}"]`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [selectedId]);
+
+  useLayoutEffect(() => {
+    const snapshot = beforeLeaving.current;
+    beforeLeaving.current = null;
+    if (snapshot && listRef.current) animateFrom(listRef.current, snapshot);
+  }, [excludedIds]);
 
   return (
     <div className="side-panel">

@@ -1494,6 +1494,15 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* Cards on their way out are placed within the list, behind the others. */
+  position: relative;
+  isolation: isolate;
+}
+
+.leaving-ghost {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
 }
 
 .poi-list:focus {
