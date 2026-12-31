@@ -1733,13 +1733,6 @@ button {
   cursor: default;
 }
 
-.type-menu-untick {
-  margin-top: 4px;
-  border-top: 1px solid var(--border);
-  border-radius: 0 0 8px 8px;
-  color: var(--accent);
-}
-
 .type-menu-item:hover {
   background: var(--surface-strong);
 }
@@ -1844,6 +1837,15 @@ button {
 .poi-card-check-spacer {
   flex: none;
   width: 23px;
+}
+
+/* Takes the place of the checkbox of a point that always stays. */
+.poi-card-lock {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  width: 23px;
+  color: var(--ink-faint);
 }
 
 .poi-card-check-wrap {

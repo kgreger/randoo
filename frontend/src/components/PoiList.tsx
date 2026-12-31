@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Check, Clock, Eye, EyeOff, Funnel, Pencil } from "lucide-react";
+import { Check, Clock, Eye, EyeOff, Funnel, Lock, Pencil } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { Poi } from "../lib/api";
@@ -8,6 +8,7 @@ import type { RouteWaypoint } from "../lib/gpxPreview";
 import { ASSIGNABLE_TYPES, WAYPOINT_TYPE, pointTypeById } from "../lib/categories";
 import { isStackedLayout } from "../lib/layout";
 import { LIST_MOTION_MS, animateFrom, snapshotList, type ListSnapshot } from "../lib/listMotion";
+import { isControlPoi } from "../lib/pointTypes";
 import { poiBadges } from "../lib/poiBadges";
 import { hoursUnknown, type PropertyCount } from "../lib/poiProperties";
 import { buildHoursPanel } from "../lib/hoursChart";
@@ -121,13 +122,12 @@ export function PoiList({
 }: Props) {
   const { t } = useTranslation();
   // excludedIds also remembers points that are not in the current results.
-  // The route's own start and end are not part of the selection, so they
-  // are not counted.
-  const selectableWaypoints = waypoints.filter((waypoint) => waypoint.fixedType === undefined);
-  const totalCount = pois.length + selectableWaypoints.length;
+  // The file's own waypoints always count; the route's own start and end are
+  // not part of the selection, so they are not counted.
+  const fileWaypointCount = waypoints.filter((waypoint) => waypoint.fixedType === undefined).length;
+  const totalCount = pois.length + fileWaypointCount;
   const includedCount =
-    pois.filter((poi) => !excludedIds.has(poi.id)).length +
-    selectableWaypoints.filter((waypoint) => !excludedIds.has(waypoint.id)).length;
+    pois.filter((poi) => !excludedIds.has(poi.id) && !filteredOutIds.has(poi.id)).length + fileWaypointCount;
   const [selection, setSelection] = useState<Selection>(NO_SELECTION);
   // Whether shift was held for the click on a checkbox: the change event that
   // follows does not say.
@@ -164,7 +164,6 @@ export function PoiList({
   }
   const nothingShown = rows.length > 0 && view.length === 0;
   const filtering = hiddenTypes.size > 0 || hiddenProperties.size > 0;
-  const filteredOutTicked = [...filteredOutIds].filter((id) => !excludedIds.has(id));
 
   const picked = (id: string) => selection.ids.has(id) || id === selectedId;
   // Shift-clicking a row would otherwise select the text between the two.
@@ -175,9 +174,10 @@ export function PoiList({
   const rowId = (row: Row) => (row.kind === "poi" ? row.poi.id : row.waypoint.id);
   const visibleRows = view.map((entry) => entry.row);
   const visibleIds = visibleRows.map(rowId);
-  // The route's start and end have no checkbox.
+  // Control points, the file's waypoints and the route's start and end always
+  // stay, so they have no checkbox.
   const tickable = new Set(
-    visibleRows.filter((row) => row.kind === "poi" || row.waypoint.fixedType === undefined).map(rowId),
+    visibleRows.filter((row) => row.kind === "poi" && !isControlPoi(row.poi, typeOverrides)).map(rowId),
   );
 
   // The visible rows from one to the other, in list order, whichever comes first.
@@ -280,7 +280,7 @@ export function PoiList({
       return;
     }
 
-    // Everything shown, except the route's start and end.
+    // Everything shown that can be unticked.
     if (e.key.toLowerCase() === "a" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       const ids = visibleIds.filter((id) => tickable.has(id));
@@ -297,8 +297,8 @@ export function PoiList({
       }
       const picked = selection.ids.size > 0 ? [...selection.ids] : selectedId ? [selectedId] : [];
       const ids = picked.filter((id) => tickable.has(id));
+      if (picked.length > 0) e.preventDefault();
       if (ids.length === 0) return;
-      e.preventDefault();
       // Everything ticked becomes unticked, anything else ticked.
       const exclude = ids.every((id) => !excludedIds.has(id));
       if (exclude) prepareLeaving(ids);
@@ -438,7 +438,6 @@ export function PoiList({
 
           if (row.kind === "waypoint") {
             const { waypoint } = row;
-            const waypointExcluded = excludedIds.has(waypoint.id);
             // The route's own start and end are not in the file: always a control
             // point, no checkbox, no menu, and no distance from the start.
             const fixed = waypoint.fixedType !== undefined;
@@ -448,7 +447,7 @@ export function PoiList({
               <Fragment key={waypoint.id}>
                 {gap}
                 <div
-                  className={`poi-card waypoint-card ${lines} ${waypointExcluded ? "excluded" : ""} ${picked(waypoint.id) ? "selected" : ""}`}
+                  className={`poi-card waypoint-card ${lines} ${picked(waypoint.id) ? "selected" : ""}`}
                   data-waypoint-id={waypoint.id}
                   data-poi-id={waypoint.id}
                   onMouseDown={keepTextUnselected}
@@ -459,15 +458,7 @@ export function PoiList({
                   {fixed ? (
                     <span className="poi-card-check-spacer" aria-hidden="true" />
                   ) : (
-                    <label className="poi-card-check-wrap" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        className="poi-card-check"
-                        checked={!waypointExcluded}
-                        onClick={(e) => (shiftOnCheckbox.current = e.shiftKey)}
-                        onChange={(e) => handleCheckboxChange(waypoint.id, e.target.checked)}
-                      />
-                    </label>
+                    <AlwaysIncluded />
                   )}
                   <TypeBadge
                     editable={!fixed}
@@ -518,15 +509,19 @@ export function PoiList({
                 onMouseEnter={() => onHoverPoi(poi.id)}
                 onMouseLeave={() => onHoverPoi(null)}
               >
-                <label className="poi-card-check-wrap" onClick={(e) => e.stopPropagation()}>
-                  <input
-                    type="checkbox"
-                    className="poi-card-check"
-                    checked={!excluded}
-                    onClick={(e) => (shiftOnCheckbox.current = e.shiftKey)}
-                    onChange={(e) => handleCheckboxChange(poi.id, e.target.checked)}
-                  />
-                </label>
+                {isControlPoi(poi, typeOverrides) ? (
+                  <AlwaysIncluded />
+                ) : (
+                  <label className="poi-card-check-wrap" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      className="poi-card-check"
+                      checked={!excluded}
+                      onClick={(e) => (shiftOnCheckbox.current = e.shiftKey)}
+                      onChange={(e) => handleCheckboxChange(poi.id, e.target.checked)}
+                    />
+                  </label>
+                )}
                 <TypeBadge
                   typeId={typeId}
                   label={typeLabel}
@@ -573,8 +568,6 @@ export function PoiList({
           propertyCounts={propertyCounts}
           hiddenProperties={hiddenProperties}
           onToggleProperty={onToggleProperty}
-          hiddenTickedCount={filteredOutTicked.length}
-          onUntickHidden={() => onSetExcluded(filteredOutTicked, true)}
           onClose={closeFilterMenu}
         />
       )}
@@ -593,10 +586,20 @@ export function PoiList({
   );
 }
 
-// The types present among the points, each with its properties below it, to show
-// or hide in the list and on the map, and one entry for all of them. What is
-// hidden still goes into the export, so the last entry unticks it. Stays open
-// while in use.
+// In place of the checkbox of a point that cannot be unticked.
+function AlwaysIncluded() {
+  const { t } = useTranslation();
+  return (
+    <span className="poi-card-lock" role="img" aria-label={t("poiList.alwaysIncluded")} title={t("poiList.alwaysIncluded")}>
+      <Lock size={13} strokeWidth={2} aria-hidden="true" />
+    </span>
+  );
+}
+
+// The types present among the points, each with its properties below it, to keep
+// or leave out in the list, on the map and in the export, and one entry for all
+// of them. Control points are not listed, they always stay. Stays open while in
+// use.
 function FilterMenu({
   rect,
   typeCounts,
@@ -605,8 +608,6 @@ function FilterMenu({
   propertyCounts,
   hiddenProperties,
   onToggleProperty,
-  hiddenTickedCount,
-  onUntickHidden,
   onClose,
 }: {
   rect: DOMRect;
@@ -616,8 +617,6 @@ function FilterMenu({
   propertyCounts: PropertyCount[];
   hiddenProperties: Set<string>;
   onToggleProperty: (key: string) => void;
-  hiddenTickedCount: number;
-  onUntickHidden: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -695,11 +694,6 @@ function FilterMenu({
           </Fragment>
         );
       })}
-      {hiddenTickedCount > 0 && (
-        <button className="type-menu-item type-menu-untick" role="menuitem" title={t("poiList.untickHiddenHint")} onClick={onUntickHidden}>
-          <span>{t("poiList.untickHidden", { count: hiddenTickedCount })}</span>
-        </button>
-      )}
     </div>,
     document.body,
   );

@@ -1,16 +1,16 @@
 import type { Poi } from "./api";
 import { ASSIGNABLE_TYPES, CATEGORIES, WAYPOINT_TYPE } from "./categories";
-import type { RouteWaypoint } from "./gpxPreview";
 
 /** The type a found point shows as: the one the rider gave it, else its category. */
 export function poiTypeId(poi: Poi, typeOverrides: Record<string, string>): string {
   return typeOverrides[poi.id] ?? poi.category_id;
 }
 
-/** The type a file waypoint shows as: the one the rider gave it, else its fixed
- * type (the route's start and end), else a plain waypoint. */
-export function waypointTypeId(waypoint: RouteWaypoint, typeOverrides: Record<string, string>): string {
-  return typeOverrides[waypoint.id] ?? waypoint.fixedType ?? WAYPOINT_TYPE.id;
+/** Whether a found point always stays: a control point has to be passed, so it
+ * can neither be unticked nor filtered out. The file's own waypoints are such
+ * points too, whatever type they show as. */
+export function isControlPoi(poi: Poi, typeOverrides: Record<string, string>): boolean {
+  return poiTypeId(poi, typeOverrides) === "control";
 }
 
 const TYPE_ORDER = [...CATEGORIES, ...ASSIGNABLE_TYPES, WAYPOINT_TYPE].map((type) => type.id);
