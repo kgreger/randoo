@@ -217,6 +217,41 @@ export function PoiList({
     setSelection((current) => ({ ...current, anchor: id }));
   }
 
+  // The visible row an arrow key goes to. A picked row that has dropped out of
+  // the list (unticked while those are hidden, or of a hidden type) still marks
+  // the place to go on from; with nothing picked it starts at either end.
+  function neighbourIndex(step: 1 | -1): number {
+    const fromEnd = step === 1 ? 0 : visibleIds.length - 1;
+    if (selectedId === null) return fromEnd;
+    const current = visibleIds.indexOf(selectedId);
+    if (current !== -1) return current + step;
+    const allIds = rows.map(rowId);
+    const place = allIds.indexOf(selectedId);
+    if (place === -1) return fromEnd;
+    const shown = new Set(visibleIds);
+    for (let i = place + step; i >= 0 && i < allIds.length; i += step) {
+      if (shown.has(allIds[i])) return visibleIds.indexOf(allIds[i]);
+    }
+    return -1;
+  }
+
+  // Rows that are about to drop out of the list hand the pick on to the next
+  // point after them, or to the last one before them at the end of the list.
+  function pickNextAfter(leavingIds: string[]) {
+    const leaving = new Set(leavingIds);
+    const last = Math.max(...leavingIds.map((id) => visibleIds.indexOf(id)));
+    const stays = (row: Row) => tickable.has(rowId(row)) && !leaving.has(rowId(row));
+    const next = visibleRows.slice(last + 1).find(stays) ?? visibleRows.slice(0, Math.max(last, 0)).reverse().find(stays);
+    if (!next) {
+      setSelection(NO_SELECTION);
+      onSelectCursor(null);
+      return;
+    }
+    const id = rowId(next);
+    setSelection({ ids: new Set([id]), anchor: id });
+    if (id !== selectedId) focusRow(next);
+  }
+
   // Arrow keys move the pick up and down the visible rows (with shift they
   // extend it), ctrl or cmd and A pick all of them, the space bar ticks or
   // unticks the picked rows, escape drops the pick. A focused checkbox or button keeps the space bar for itself.
@@ -242,15 +277,16 @@ export function PoiList({
       if (ids.length === 0) return;
       e.preventDefault();
       // Everything ticked becomes unticked, anything else ticked.
-      onSetExcluded(ids, ids.every((id) => !excludedIds.has(id)));
+      const exclude = ids.every((id) => !excludedIds.has(id));
+      onSetExcluded(ids, exclude);
+      if (exclude && hideExcluded) pickNextAfter(ids);
       return;
     }
 
     if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || visibleRows.length === 0) return;
     e.preventDefault();
-    const current = selectedId === null ? -1 : visibleIds.indexOf(selectedId);
     const step = e.key === "ArrowDown" ? 1 : -1;
-    const index = current === -1 ? (step === 1 ? 0 : visibleRows.length - 1) : current + step;
+    const index = neighbourIndex(step);
     if (index < 0 || index >= visibleRows.length) return;
     const row = visibleRows[index];
     const id = rowId(row);
@@ -259,11 +295,11 @@ export function PoiList({
       const anchor =
         selection.anchor !== null && visibleIds.includes(selection.anchor) ? selection.anchor : (selectedId ?? id);
       setSelection({ ids: new Set(idsBetween(anchor, id)), anchor });
-      onSelectCursor(id);
     } else {
       setSelection({ ids: new Set([id]), anchor: id });
-      focusRow(row);
     }
+    // The map follows either way.
+    focusRow(row);
   }
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -534,9 +570,17 @@ function TypeFilterMenu({
   const width = 230;
   const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
   const allShown = hiddenTypes.size === 0;
+  // On the side of the button with more room (below, unless that is tight), and
+  // never taller than that room: the menu scrolls instead.
+  const roomBelow = window.innerHeight - rect.bottom - 14;
+  const roomAbove = rect.top - 14;
+  const place =
+    roomBelow >= 280 || roomBelow >= roomAbove
+      ? { top: rect.bottom + 6, maxHeight: roomBelow }
+      : { bottom: window.innerHeight - rect.top + 6, maxHeight: roomAbove };
 
   return createPortal(
-    <div className="type-menu" ref={menuRef} role="menu" style={{ left, top: rect.bottom + 6, width }}>
+    <div className="type-menu" ref={menuRef} role="menu" style={{ left, width, ...place }}>
       <button className="type-menu-item" role="menuitemcheckbox" aria-checked={allShown} onClick={() => onToggle(null)}>
         <span className="type-menu-all">{t("poiList.filterAll")}</span>
         {allShown && <Check size={14} strokeWidth={2.4} aria-hidden="true" />}
