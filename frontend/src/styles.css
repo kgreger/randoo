@@ -1714,6 +1714,21 @@ button {
   color: var(--ink-faint);
 }
 
+.type-menu-section,
+.type-menu-untick {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.type-menu-section {
+  padding-top: 10px;
+}
+
+.type-menu-untick {
+  border-radius: 0 0 8px 8px;
+  color: var(--accent);
+}
+
 .type-menu-item:hover {
   background: var(--surface-strong);
 }

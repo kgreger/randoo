@@ -5,11 +5,11 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { Poi } from "../lib/api";
 import type { RouteWaypoint } from "../lib/gpxPreview";
-import { ASSIGNABLE_TYPES, WAYPOINT_TYPE, categoryById, pointTypeById } from "../lib/categories";
-import { poiTypeId, waypointTypeId } from "../lib/pointTypes";
+import { ASSIGNABLE_TYPES, WAYPOINT_TYPE, pointTypeById } from "../lib/categories";
 import { isStackedLayout } from "../lib/layout";
 import { LIST_MOTION_MS, animateFrom, snapshotList, type ListSnapshot } from "../lib/listMotion";
 import { poiBadges } from "../lib/poiBadges";
+import { hoursUnknown, type PoiProperty } from "../lib/poiProperties";
 import { buildHoursPanel } from "../lib/hoursChart";
 
 export type WaypointOnRoute = RouteWaypoint & { alongM: number; offM: number };
@@ -46,6 +46,12 @@ interface Props {
   typeCounts: { typeId: string; count: number }[];
   hiddenTypes: Set<string>;
   onToggleType: (typeId: string | null) => void;
+  // The same for properties, such as a fee.
+  propertyCounts: { property: PoiProperty; count: number }[];
+  hiddenProperties: Set<PoiProperty>;
+  onToggleProperty: (property: PoiProperty) => void;
+  // The points that types and properties hide.
+  filteredOutIds: Set<string>;
 }
 
 // Below this, two POIs read as "basically together" - not worth a gap marker
@@ -108,6 +114,10 @@ export function PoiList({
   typeCounts,
   hiddenTypes,
   onToggleType,
+  propertyCounts,
+  hiddenProperties,
+  onToggleProperty,
+  filteredOutIds,
 }: Props) {
   const { t } = useTranslation();
   // excludedIds also remembers points that are not in the current results.
@@ -136,16 +146,15 @@ export function PoiList({
     ...waypoints.map((waypoint): Row => ({ kind: "waypoint", waypoint, along: waypoint.alongM })),
   ].sort((a, b) => a.along - b.along);
 
-  // Hidden points and those of hidden types drop out of the list, and the gaps between the remaining stops are measured across
-  // them, counting what was left out.
+  // Hidden points and those the filter leaves out drop out of the list, and the
+  // gaps between the remaining stops are measured across them, counting what was
+  // left out.
   const view: { row: Row; gapM: number; hiddenBetween: number }[] = [];
   let previousAlong: number | null = null;
   let hiddenSince = 0;
   for (const row of rows) {
     const id = row.kind === "poi" ? row.poi.id : row.waypoint.id;
-    const typeId = row.kind === "poi" ? poiTypeId(row.poi, typeOverrides) : waypointTypeId(row.waypoint, typeOverrides);
-    const alwaysShown = row.kind === "waypoint" && row.waypoint.fixedType !== undefined;
-    if ((hideExcluded && excludedIds.has(id)) || (hiddenTypes.has(typeId) && !alwaysShown)) {
+    if ((hideExcluded && excludedIds.has(id)) || filteredOutIds.has(id)) {
       hiddenSince++;
       continue;
     }
@@ -154,6 +163,8 @@ export function PoiList({
     hiddenSince = 0;
   }
   const nothingShown = rows.length > 0 && view.length === 0;
+  const filtering = hiddenTypes.size > 0 || hiddenProperties.size > 0;
+  const filteredOutTicked = [...filteredOutIds].filter((id) => !excludedIds.has(id));
 
   const picked = (id: string) => selection.ids.has(id) || id === selectedId;
   // Shift-clicking a row would otherwise select the text between the two.
@@ -368,24 +379,24 @@ export function PoiList({
         <h2>{t("poiList.title")}</h2>
         {totalCount > 0 && (
           <div className="side-panel-head-right">
-            {typeCounts.length > 1 && (
+            {(typeCounts.length > 1 || propertyCounts.length > 0) && (
               <button
-                className={`poi-hide-toggle ${hiddenTypes.size > 0 ? "filtering" : ""}`}
+                className={`poi-hide-toggle ${filtering ? "filtering" : ""}`}
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
                   setFilterRect((current) => (current ? null : rect));
                 }}
-                aria-pressed={hiddenTypes.size > 0}
+                aria-pressed={filtering}
                 aria-haspopup="menu"
                 aria-expanded={filterRect !== null}
-                title={t(hiddenTypes.size > 0 ? "poiList.filterActive" : "poiList.filter")}
-                aria-label={t(hiddenTypes.size > 0 ? "poiList.filterActive" : "poiList.filter")}
+                title={t(filtering ? "poiList.filterActive" : "poiList.filter")}
+                aria-label={t(filtering ? "poiList.filterActive" : "poiList.filter")}
               >
                 <Funnel
                   size={15}
                   strokeWidth={2}
                   // Filled while something is hidden, an outline otherwise.
-                  fill={hiddenTypes.size > 0 ? "currentColor" : "none"}
+                  fill={filtering ? "currentColor" : "none"}
                   aria-hidden="true"
                 />
               </button>
@@ -554,11 +565,16 @@ export function PoiList({
         {pois.length === 0 && waypoints.length > 0 && <div className="empty-state">{t("poiList.empty")}</div>}
       </div>
       {filterRect && (
-        <TypeFilterMenu
+        <FilterMenu
           rect={filterRect}
           typeCounts={typeCounts}
           hiddenTypes={hiddenTypes}
-          onToggle={onToggleType}
+          onToggleType={onToggleType}
+          propertyCounts={propertyCounts}
+          hiddenProperties={hiddenProperties}
+          onToggleProperty={onToggleProperty}
+          hiddenTickedCount={filteredOutTicked.length}
+          onUntickHidden={() => onSetExcluded(filteredOutTicked, true)}
           onClose={closeFilterMenu}
         />
       )}
@@ -577,19 +593,30 @@ export function PoiList({
   );
 }
 
-// The types present among the points, each to show or hide in the list and on
-// the map, and one entry for all of them. Stays open while types are ticked.
-function TypeFilterMenu({
+// The types and properties present among the points, each to show or hide in the
+// list and on the map, and one entry for all of them. What is hidden still goes
+// into the export, so the last entry unticks it. Stays open while in use.
+function FilterMenu({
   rect,
   typeCounts,
   hiddenTypes,
-  onToggle,
+  onToggleType,
+  propertyCounts,
+  hiddenProperties,
+  onToggleProperty,
+  hiddenTickedCount,
+  onUntickHidden,
   onClose,
 }: {
   rect: DOMRect;
   typeCounts: { typeId: string; count: number }[];
   hiddenTypes: Set<string>;
-  onToggle: (typeId: string | null) => void;
+  onToggleType: (typeId: string | null) => void;
+  propertyCounts: { property: PoiProperty; count: number }[];
+  hiddenProperties: Set<PoiProperty>;
+  onToggleProperty: (property: PoiProperty) => void;
+  hiddenTickedCount: number;
+  onUntickHidden: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -610,9 +637,9 @@ function TypeFilterMenu({
     };
   }, [onClose]);
 
-  const width = 230;
+  const width = 260;
   const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
-  const allShown = hiddenTypes.size === 0;
+  const allShown = hiddenTypes.size === 0 && hiddenProperties.size === 0;
   // On the side of the button with more room (below, unless that is tight), and
   // never taller than that room: the menu scrolls instead.
   const roomBelow = window.innerHeight - rect.bottom - 14;
@@ -624,7 +651,7 @@ function TypeFilterMenu({
 
   return createPortal(
     <div className="type-menu" ref={menuRef} role="menu" style={{ left, width, ...place }}>
-      <button className="type-menu-item" role="menuitemcheckbox" aria-checked={allShown} onClick={() => onToggle(null)}>
+      <button className="type-menu-item" role="menuitemcheckbox" aria-checked={allShown} onClick={() => onToggleType(null)}>
         <span className="type-menu-all">{t("poiList.filterAll")}</span>
         {allShown && <Check size={14} strokeWidth={2.4} aria-hidden="true" />}
       </button>
@@ -637,7 +664,7 @@ function TypeFilterMenu({
             className="type-menu-item"
             role="menuitemcheckbox"
             aria-checked={shown}
-            onClick={() => onToggle(typeId)}
+            onClick={() => onToggleType(typeId)}
           >
             {Icon && <Icon size={15} strokeWidth={2} aria-hidden="true" />}
             <span>{t(`categories.${typeId}`)}</span>
@@ -646,6 +673,28 @@ function TypeFilterMenu({
           </button>
         );
       })}
+      {propertyCounts.length > 0 && <div className="type-menu-title type-menu-section">{t("poiList.filterProperties")}</div>}
+      {propertyCounts.map(({ property, count }) => {
+        const shown = !hiddenProperties.has(property);
+        return (
+          <button
+            key={property}
+            className="type-menu-item"
+            role="menuitemcheckbox"
+            aria-checked={shown}
+            onClick={() => onToggleProperty(property)}
+          >
+            <span>{t(`properties.${property}`)}</span>
+            <span className="type-menu-count">{count}</span>
+            {shown && <Check size={14} strokeWidth={2.4} aria-hidden="true" />}
+          </button>
+        );
+      })}
+      {hiddenTickedCount > 0 && (
+        <button className="type-menu-item type-menu-untick" role="menuitem" title={t("poiList.untickHiddenHint")} onClick={onUntickHidden}>
+          <span>{t("poiList.untickHidden", { count: hiddenTickedCount })}</span>
+        </button>
+      )}
     </div>,
     document.body,
   );
@@ -835,8 +884,8 @@ function PoiExtras({ poi, onOpenHours }: { poi: Poi; onOpenHours: (rect: DOMRect
   const { t } = useTranslation();
   const badges = poiBadges(poi);
   const hasHours = Boolean(poi.opening_hours || poi.hours_week);
-  const hoursUnknown = !hasHours && categoryById(poi.category_id)?.hours === true;
-  if (badges.length === 0 && !hasHours && !hoursUnknown) return null;
+  const unknown = hoursUnknown(poi);
+  if (badges.length === 0 && !hasHours && !unknown) return null;
   return (
     <div className="poi-extras">
       {badges.map((badge) => (
@@ -859,7 +908,7 @@ function PoiExtras({ poi, onOpenHours }: { poi: Poi; onOpenHours: (rect: DOMRect
           <span className="poi-hours-text">{t("poiList.hoursChip")}</span>
         </button>
       )}
-      {hoursUnknown && (
+      {unknown && (
         <span className="poi-hours poi-hours-unknown" title={t("poiList.hoursUnknownHint")}>
           <Clock size={11} strokeWidth={2} aria-hidden="true" />
           <span className="poi-hours-text">{t("poiList.hoursUnknown")}</span>
