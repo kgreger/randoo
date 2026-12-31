@@ -318,7 +318,10 @@ export function PoiList({
   function prepareLeaving(ids: string[]) {
     if (!hideExcluded || !listRef.current) return;
     const leaving = new Set(ids);
-    beforeLeaving.current = snapshotList(listRef.current, (row) => leaving.has(row.dataset.poiId ?? ""));
+    // The gap marker above a card goes with it.
+    const cardOf = (row: HTMLElement) =>
+      row.classList.contains("poi-gap") ? (row.nextElementSibling as HTMLElement | null) : row;
+    beforeLeaving.current = snapshotList(listRef.current, (row) => leaving.has(cardOf(row)?.dataset.poiId ?? ""));
   }
 
   // A row picked on the map (or cleared) becomes the whole pick.
