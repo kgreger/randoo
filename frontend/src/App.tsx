@@ -6,6 +6,7 @@ import { AccountDialog } from "./components/AccountDialog";
 import { DeleteAccountDialog } from "./components/DeleteAccountDialog";
 import { CategoryFilter } from "./components/CategoryFilter";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ExportNameDialog } from "./components/ExportNameDialog";
 import { SplitExportDialog } from "./components/SplitExportDialog";
 import { LegalLinks } from "./components/LegalLinks";
 import { PlansDialog } from "./components/PlansDialog";
@@ -30,6 +31,7 @@ import { positionOnRoute, routeLengthM } from "./lib/geo";
 import { isStackedLayout } from "./lib/layout";
 import { parseGpxCourseName, parseGpxPreview, parseGpxWaypoints, type LatLon, type RouteWaypoint } from "./lib/gpxPreview";
 import { deviceFromUser } from "./lib/devices";
+import { fileBaseName } from "./lib/fileName";
 import { countTypes, poiTypeId, waypointTypeId } from "./lib/pointTypes";
 import { createPlan, updatePlan, type LoadedPlan, type PlanSummary } from "./lib/plans";
 import { supabase } from "./lib/supabase";
@@ -163,6 +165,8 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [searchElapsedS, setSearchElapsedS] = useState(0);
   const [exporting, setExporting] = useState(false);
+  // The name suggested for the export while the rider is asked for one.
+  const [exportName, setExportName] = useState<string | null>(null);
   const [pointLimit, setPointLimit] = useState<{
     coursePoints: number;
     limit: number;
@@ -662,7 +666,13 @@ export default function App() {
     return accessToken ?? null;
   }
 
-  async function handleExport(ignorePointLimit = false) {
+  // Asks for the name first, starting from the one the route file carries.
+  async function requestExport() {
+    if (!file || !(await currentAccessToken())) return;
+    setExportName((await parseGpxCourseName(file)) ?? routeName ?? file.name);
+  }
+
+  async function handleExport(courseName: string, ignorePointLimit = false) {
     if (!file) return;
 
     const accessToken = await currentAccessToken();
@@ -674,6 +684,7 @@ export default function App() {
         file,
         pois,
         accessToken,
+        courseName,
         Array.from(excludedPoiIds),
         typeOverrides,
         deviceFromUser(user?.user_metadata),
@@ -682,7 +693,7 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "randoo-pois.gpx";
+      link.download = `${fileBaseName(courseName)}.gpx`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -691,7 +702,7 @@ export default function App() {
           coursePoints: err.coursePoints,
           limit: err.limit,
           parts: err.parts,
-          courseName: (await parseGpxCourseName(file)) ?? routeName ?? file.name,
+          courseName,
         });
       } else {
         setError(requestErrorMessage(err, t("app.errorExportFailed")));
@@ -920,7 +931,7 @@ export default function App() {
               className={`btn btn-primary ${!user ? "btn-locked" : ""}`}
               onClick={() => {
                 setMenuOpen(false);
-                handleExport();
+                requestExport();
               }}
               disabled={pois.length === 0 || exporting}
               title={user ? undefined : t("app.signInToExport")}
@@ -1012,6 +1023,17 @@ export default function App() {
             />
           )}
 
+          {exportName !== null && (
+            <ExportNameDialog
+              defaultName={exportName}
+              onExport={(name) => {
+                setExportName(null);
+                handleExport(name);
+              }}
+              onClose={() => setExportName(null)}
+            />
+          )}
+
           {pointLimit && (
             <SplitExportDialog
               coursePoints={pointLimit.coursePoints}
@@ -1020,7 +1042,7 @@ export default function App() {
               defaultName={pointLimit.courseName}
               onExportOne={() => {
                 setPointLimit(null);
-                handleExport(true);
+                handleExport(pointLimit.courseName, true);
               }}
               onSplit={handleSplitExport}
               onClose={() => setPointLimit(null)}

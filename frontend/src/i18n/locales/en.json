@@ -233,6 +233,11 @@
     "textFree": "Everything currently shown is gone, including your selection of points. Choose another route anyway?",
     "hintFree": "With a Premium account you can save results as plans, keep several per route and open them again later. Choosing the same file again keeps everything as it is."
   },
+  "exportName": {
+    "label": "Route name",
+    "hint": "This names the file. Many bike computers also list the route by it.",
+    "confirm": "Export"
+  },
   "pointLimit": {
     "text": "This route has {{count}} course points. Garmin Connect takes about {{limit}} reliably, with more the import sometimes never finishes.",
     "hint": "Split the route into several files, choose fewer points (categories, radius, untick single points) or export as one file anyway.",

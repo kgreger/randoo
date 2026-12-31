@@ -859,3 +859,12 @@ def test_analyze_rejects_the_ids_of_the_old_flat_categories(client):
     )
     assert response.status_code == 400
     assert "unknown categories" in response.json()["detail"]
+
+
+def test_export_names_the_track_after_the_course(client):
+    body = _export_one_point(client, 5.0, course_name=" Brevet 300 ")
+    assert "<trk>\n    <name>Brevet 300</name>" in body
+
+
+def test_export_without_a_course_name_leaves_the_track_unnamed(client):
+    assert "<trk>\n    <trkseg>" in _export_one_point(client, 5.0)

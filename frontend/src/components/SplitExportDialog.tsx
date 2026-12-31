@@ -3,6 +3,7 @@ import { Download, X } from "lucide-react";
 import { strToU8, zipSync } from "fflate";
 import { useTranslation } from "react-i18next";
 import type { ExportPart } from "../lib/api";
+import { FALLBACK_NAME, fileBaseName } from "../lib/fileName";
 
 interface Props {
   coursePoints: number;
@@ -20,11 +21,11 @@ interface Props {
 // number of the part and of all parts in front, with a dot because a slash
 // cannot be part of a file name, padded with zeros so the files sort in order.
 function partLabel(name: string, index: number, total: number): string {
-  return `${String(index).padStart(String(total).length, "0")}.${total} ${name.trim() || "randoo-pois"}`;
+  return `${String(index).padStart(String(total).length, "0")}.${total} ${name.trim() || FALLBACK_NAME}`;
 }
 
 function archiveName(name: string): string {
-  return `${name.trim().replace(/[\\/:*?"<>|]/g, "-") || "randoo-pois"}.zip`;
+  return `${fileBaseName(name)}.zip`;
 }
 
 interface Download {
