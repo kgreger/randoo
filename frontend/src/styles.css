@@ -1505,6 +1505,28 @@ button {
   pointer-events: none;
 }
 
+/* The line across a gap that is about to close: cut off at the cards around. */
+.gap-bridge {
+  left: 0;
+  right: 0;
+  overflow: hidden;
+}
+
+.gap-bridge > *,
+.gap-bridge-part > .poi-gap-line {
+  position: absolute;
+  margin: 0;
+}
+
+.gap-bridge-part {
+  width: 2px;
+  overflow: hidden;
+}
+
+.gap-bridge > .poi-gap-label {
+  white-space: nowrap;
+}
+
 .poi-list:focus {
   outline: none;
 }
