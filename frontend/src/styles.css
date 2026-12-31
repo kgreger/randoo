@@ -1494,6 +1494,37 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* Cards on their way out are placed within the list, behind the others. */
+  position: relative;
+  isolation: isolate;
+}
+
+.poi-list > .leaving-ghost {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* The line across a gap that is about to close: cut off at the cards around. */
+.gap-bridge {
+  left: 0;
+  right: 0;
+  overflow: hidden;
+}
+
+.gap-bridge > *,
+.gap-bridge-part > .poi-gap-line {
+  position: absolute;
+  margin: 0;
+}
+
+.gap-bridge-part {
+  width: 2px;
+  overflow: hidden;
+}
+
+.gap-bridge > .poi-gap-label {
+  white-space: nowrap;
 }
 
 .poi-list:focus {
@@ -1501,6 +1532,7 @@ button {
 }
 
 .poi-card {
+  position: relative;
   display: flex;
   gap: 11px;
   align-items: center;
@@ -1537,21 +1569,47 @@ button {
   opacity: 0.45;
 }
 
-/* A stop-to-stop gap on the schematic line: the dash sits under the
-   badges' own centerline (12px card padding + 16px checkbox + 11px gap +
-   half of the 34px badge), so it reads as track between two stations
-   rather than a stray rule floating in the margin. */
+/* A stop-to-stop gap on the schematic line: the dash sits on the badges' own
+   centerline and runs up to them, so it reads as track between two stations
+   rather than a stray rule floating in the margin. Its middle part belongs to
+   the gap, the ends belong to the cards and move with them. */
 .poi-gap {
+  min-height: 17px;
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
 .poi-gap-line {
-  width: 0;
+  width: 2px;
   align-self: stretch;
-  margin-left: 55px;
-  border-left: 2px dashed rgba(255, 255, 255, 0.16);
+  /* Across the space between the marker and the cards as well. */
+  margin: -8px 0 -8px 63px;
+  /* Dashes counted from the lower end: they stay put while the line grows. */
+  background: repeating-linear-gradient(to top, rgba(255, 255, 255, 0.16) 0 6px, transparent 6px 11px);
+}
+
+.poi-card.line-above::before,
+.poi-card.line-below::after {
+  content: "";
+  position: absolute;
+  left: 62px;
+  width: 2px;
+  pointer-events: none;
+}
+
+/* From the edge of the card to 4px before the badge, which is 34px high and
+   centered. The dashes go on where those of the gap end. */
+.poi-card.line-above::before {
+  top: -1px;
+  bottom: calc(50% + 21px);
+  background: repeating-linear-gradient(to bottom, transparent 0 5px, rgba(255, 255, 255, 0.16) 5px 11px);
+}
+
+.poi-card.line-below::after {
+  top: calc(50% + 21px);
+  bottom: -1px;
+  background: repeating-linear-gradient(to top, rgba(255, 255, 255, 0.16) 0 6px, transparent 6px 11px);
 }
 
 .poi-gap-label {

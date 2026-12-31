@@ -8,6 +8,7 @@ import type { RouteWaypoint } from "../lib/gpxPreview";
 import { ASSIGNABLE_TYPES, WAYPOINT_TYPE, categoryById, pointTypeById } from "../lib/categories";
 import { poiTypeId, waypointTypeId } from "../lib/pointTypes";
 import { isStackedLayout } from "../lib/layout";
+import { LIST_MOTION_MS, animateFrom, snapshotList, type ListSnapshot } from "../lib/listMotion";
 import { poiBadges } from "../lib/poiBadges";
 import { buildHoursPanel } from "../lib/hoursChart";
 
@@ -73,7 +74,10 @@ function formatGap(gapM: number, t: TFunction): string {
 // and a 90km stretch.
 function gapHeightPx(gapM: number): number {
   const t = Math.log(gapM / GAP_THRESHOLD_M) / Math.log(GAP_SCALE_MAX_M / GAP_THRESHOLD_M);
-  return GAP_MIN_PX + (GAP_MAX_PX - GAP_MIN_PX) * Math.min(1, Math.max(0, t));
+  const height = GAP_MIN_PX + (GAP_MAX_PX - GAP_MIN_PX) * Math.min(1, Math.max(0, t));
+  // Whole dashes (11px each) with the 8px on either side that the line spans too,
+  // so it runs on evenly into the cards.
+  return Math.round((height + 16) / 11) * 11 - 16;
 }
 
 // The rows picked in the list (a click, then a click with shift for everything
@@ -210,8 +214,11 @@ export function PoiList({
   function handleCheckboxChange(id: string, checked: boolean) {
     const anchor = selection.anchor !== null && visibleIds.includes(selection.anchor) ? selection.anchor : null;
     if (shiftOnCheckbox.current && anchor !== null) {
-      onSetExcluded(idsBetween(anchor, id).filter((candidate) => tickable.has(candidate)), !checked);
+      const ids = idsBetween(anchor, id).filter((candidate) => tickable.has(candidate));
+      if (!checked) prepareLeaving(ids);
+      onSetExcluded(ids, !checked);
     } else {
+      if (!checked) prepareLeaving([id]);
       onToggleExcluded(id);
     }
     setSelection((current) => ({ ...current, anchor: id }));
@@ -272,12 +279,18 @@ export function PoiList({
 
     if (e.key === " ") {
       if ((e.target as HTMLElement).closest("input, button")) return;
+      // Held down, the key would run through one point after the other.
+      if (e.repeat) {
+        e.preventDefault();
+        return;
+      }
       const picked = selection.ids.size > 0 ? [...selection.ids] : selectedId ? [selectedId] : [];
       const ids = picked.filter((id) => tickable.has(id));
       if (ids.length === 0) return;
       e.preventDefault();
       // Everything ticked becomes unticked, anything else ticked.
       const exclude = ids.every((id) => !excludedIds.has(id));
+      if (exclude) prepareLeaving(ids);
       onSetExcluded(ids, exclude);
       if (exclude && hideExcluded) pickNextAfter(ids);
       return;
@@ -302,6 +315,17 @@ export function PoiList({
     focusRow(row);
   }
   const listRef = useRef<HTMLDivElement>(null);
+  // The list as it was just before unticked rows dropped out of it.
+  const beforeLeaving = useRef<ListSnapshot | null>(null);
+
+  function prepareLeaving(ids: string[]) {
+    if (!hideExcluded || !listRef.current) return;
+    const leaving = new Set(ids);
+    // The gap marker above a card goes with it.
+    const cardOf = (row: HTMLElement) =>
+      row.classList.contains("poi-gap") ? (row.nextElementSibling as HTMLElement | null) : row;
+    beforeLeaving.current = snapshotList(listRef.current, (row) => leaving.has(cardOf(row)?.dataset.poiId ?? ""));
+  }
 
   // A row picked on the map (or cleared) becomes the whole pick.
   useEffect(() => {
@@ -315,11 +339,28 @@ export function PoiList({
   // onSelectPoi) - scrolling it into view is what makes that selection
   // actually visible instead of happening off-screen in a long list. In the
   // stacked layout the map is what stays in view, so the page isn't moved.
-  useEffect(() => {
+  // A layout effect, so it aims at the row's final place and not at where the
+  // motion below starts from.
+  useLayoutEffect(() => {
     if (!selectedId || isStackedLayout()) return;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-poi-id="${CSS.escape(selectedId)}"]`);
-    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!el) return;
+    const scroll = () => el.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!beforeLeaving.current) {
+      scroll();
+      return;
+    }
+    // Picked because the row before it leaves: the list stays put until the gap
+    // has closed, or the rows would already move up while the card fades.
+    const timer = window.setTimeout(scroll, LIST_MOTION_MS);
+    return () => window.clearTimeout(timer);
   }, [selectedId]);
+
+  useLayoutEffect(() => {
+    const snapshot = beforeLeaving.current;
+    beforeLeaving.current = null;
+    if (snapshot && listRef.current) animateFrom(listRef.current, snapshot);
+  }, [excludedIds]);
 
   return (
     <div className="side-panel">
@@ -369,9 +410,11 @@ export function PoiList({
       <div className="poi-list" ref={listRef} tabIndex={0} onKeyDown={handleKeyDown}>
         {pois.length === 0 && waypoints.length === 0 && <div className="empty-state">{t("poiList.empty")}</div>}
         {nothingShown && <div className="empty-state">{t("poiList.allHidden")}</div>}
-        {view.map(({ row, gapM, hiddenBetween }) => {
+        {view.map(({ row, gapM, hiddenBetween }, i) => {
           const showGap = gapM >= GAP_THRESHOLD_M;
           const gapHeight = showGap ? gapHeightPx(gapM) : 0;
+          // The line runs on through the cards, up to their symbols.
+          const lines = `${showGap ? "line-above" : ""} ${view[i + 1]?.gapM >= GAP_THRESHOLD_M ? "line-below" : ""}`;
           const gap = showGap && (
             <div className="poi-gap" style={{ height: `${gapHeight}px` }}>
               <div className="poi-gap-line" />
@@ -394,7 +437,7 @@ export function PoiList({
               <Fragment key={waypoint.id}>
                 {gap}
                 <div
-                  className={`poi-card waypoint-card ${waypointExcluded ? "excluded" : ""} ${picked(waypoint.id) ? "selected" : ""}`}
+                  className={`poi-card waypoint-card ${lines} ${waypointExcluded ? "excluded" : ""} ${picked(waypoint.id) ? "selected" : ""}`}
                   data-waypoint-id={waypoint.id}
                   data-poi-id={waypoint.id}
                   onMouseDown={keepTextUnselected}
@@ -454,7 +497,7 @@ export function PoiList({
             <Fragment key={poi.id}>
               {gap}
               <div
-                className={`poi-card ${excluded ? "excluded" : ""} ${picked(poi.id) ? "selected" : ""}`}
+                className={`poi-card ${lines} ${excluded ? "excluded" : ""} ${picked(poi.id) ? "selected" : ""}`}
                 data-poi-id={poi.id}
                 // Clicking the card focuses it on the map - the checkbox
                 // below stops this from firing so ticking it doesn't also
