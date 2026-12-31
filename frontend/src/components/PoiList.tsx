@@ -74,7 +74,10 @@ function formatGap(gapM: number, t: TFunction): string {
 // and a 90km stretch.
 function gapHeightPx(gapM: number): number {
   const t = Math.log(gapM / GAP_THRESHOLD_M) / Math.log(GAP_SCALE_MAX_M / GAP_THRESHOLD_M);
-  return GAP_MIN_PX + (GAP_MAX_PX - GAP_MIN_PX) * Math.min(1, Math.max(0, t));
+  const height = GAP_MIN_PX + (GAP_MAX_PX - GAP_MIN_PX) * Math.min(1, Math.max(0, t));
+  // Whole dashes (11px each) with the 8px on either side that the line spans too,
+  // so it runs on evenly into the cards.
+  return Math.round((height + 16) / 11) * 11 - 16;
 }
 
 // The rows picked in the list (a click, then a click with shift for everything
@@ -407,9 +410,11 @@ export function PoiList({
       <div className="poi-list" ref={listRef} tabIndex={0} onKeyDown={handleKeyDown}>
         {pois.length === 0 && waypoints.length === 0 && <div className="empty-state">{t("poiList.empty")}</div>}
         {nothingShown && <div className="empty-state">{t("poiList.allHidden")}</div>}
-        {view.map(({ row, gapM, hiddenBetween }) => {
+        {view.map(({ row, gapM, hiddenBetween }, i) => {
           const showGap = gapM >= GAP_THRESHOLD_M;
           const gapHeight = showGap ? gapHeightPx(gapM) : 0;
+          // The line runs on through the cards, up to their symbols.
+          const lines = `${showGap ? "line-above" : ""} ${view[i + 1]?.gapM >= GAP_THRESHOLD_M ? "line-below" : ""}`;
           const gap = showGap && (
             <div className="poi-gap" style={{ height: `${gapHeight}px` }}>
               <div className="poi-gap-line" />
@@ -432,7 +437,7 @@ export function PoiList({
               <Fragment key={waypoint.id}>
                 {gap}
                 <div
-                  className={`poi-card waypoint-card ${waypointExcluded ? "excluded" : ""} ${picked(waypoint.id) ? "selected" : ""}`}
+                  className={`poi-card waypoint-card ${lines} ${waypointExcluded ? "excluded" : ""} ${picked(waypoint.id) ? "selected" : ""}`}
                   data-waypoint-id={waypoint.id}
                   data-poi-id={waypoint.id}
                   onMouseDown={keepTextUnselected}
@@ -492,7 +497,7 @@ export function PoiList({
             <Fragment key={poi.id}>
               {gap}
               <div
-                className={`poi-card ${excluded ? "excluded" : ""} ${picked(poi.id) ? "selected" : ""}`}
+                className={`poi-card ${lines} ${excluded ? "excluded" : ""} ${picked(poi.id) ? "selected" : ""}`}
                 data-poi-id={poi.id}
                 // Clicking the card focuses it on the map - the checkbox
                 // below stops this from firing so ticking it doesn't also

@@ -26,7 +26,7 @@ const BRIDGE_CLASS = "gap-bridge";
 
 export interface ListSnapshot {
   /** In the order of the list. */
-  rows: { row: HTMLElement; top: number; height: number; label: string }[];
+  rows: { row: HTMLElement; top: number; lineHeight: number; label: string }[];
   leaving: { element: HTMLElement; ghost: HTMLElement }[];
   /** An earlier gap was still closing. */
   moving: boolean;
@@ -91,14 +91,16 @@ function slide(ways: number[]): Keyframe[] {
 
 interface Gap {
   marker: HTMLElement;
-  /** Upper end of the marker in the list, once everything is in place. */
+  /** Its line in the list, once everything is in place. */
   top: number;
   height: number;
   /** How much longer the line is until the gap closes. */
   extra: number;
   /** The markers above and below the cards that left. */
-  upper?: { height: number; label: string };
-  lower?: { height: number; label: string };
+  upper?: { lineHeight: number; label: string };
+  lower?: { lineHeight: number; label: string };
+  above?: HTMLElement;
+  below?: HTMLElement;
   /** The ways of the cards above and below. */
   pathAbove: number[];
   pathBelow: number[];
@@ -130,8 +132,8 @@ function bridgeGap(list: HTMLElement, gap: Gap, leaveMs: number, lineMs: number)
   const half = Math.round(length / 2 / DASH_PX) * DASH_PX;
   const meet = upper ? (lower ? length - half : length) : 0;
   const parts = [
-    { top: 0, size: meet, from: (upper?.height ?? 0) - meet },
-    { top: meet, size: length - meet, from: length - meet - (lower?.height ?? 0) },
+    { top: 0, size: meet, from: (upper?.lineHeight ?? 0) - meet },
+    { top: meet, size: length - meet, from: length - meet - (lower?.lineHeight ?? 0) },
   ];
   for (const { top, size, from } of parts) {
     if (size <= 0) continue;
@@ -147,13 +149,18 @@ function bridgeGap(list: HTMLElement, gap: Gap, leaveMs: number, lineMs: number)
   play(label, slide(rest.map((y) => -y / 2)), { ...closing, fill: lineMs ? "none" : "backwards" });
   if (!lineMs) return;
   const middle = -extra / 2;
-  const atUpper = ((upper?.height ?? 0) - height) / 2 - extra;
-  const atLower = (height - (lower?.height ?? 0)) / 2;
+  const atUpper = ((upper?.lineHeight ?? 0) - height) / 2 - extra;
+  const atLower = (height - (lower?.lineHeight ?? 0)) / 2;
   const from = upper && lower ? middle : upper ? atUpper : atLower;
   play(label, slide([from, middle]), { ...growing, fill: "backwards" });
   if (!upper === !lower) {
     play(label, [{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], { ...growing, fill: "backwards" });
   }
+  // The ends of the line within the cards, where there were none.
+  const ending = { ...growing, easing: "linear", fill: "backwards" } as const;
+  const ends = [{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }];
+  if (!upper && gap.above) play(gap.above, ends, { ...ending, pseudoElement: "::after" });
+  if (!lower && gap.below) play(gap.below, ends, { ...ending, pseudoElement: "::before" });
   if (!upper || !lower) return;
   // Two labels run into each other and become the new one.
   for (const [text, start] of [[upper.label, atUpper], [lower.label, atLower]] as const) {
@@ -174,7 +181,8 @@ export function snapshotList(list: HTMLElement, isLeaving: (row: HTMLElement) =>
   for (const row of rowsOf(list)) {
     const rect = row.getBoundingClientRect();
     const top = rect.top - origin;
-    snapshot.rows.push({ row, top, height: rect.height, label: lineParts(row)[1]?.textContent ?? "" });
+    const [line, label] = lineParts(row);
+    snapshot.rows.push({ row, top, lineHeight: line?.getBoundingClientRect().height ?? 0, label: label?.textContent ?? "" });
     if (!isLeaving(row) || !nearScreen(rect)) continue;
     const ghost = row.cloneNode(true) as HTMLElement;
     ghost.classList.add(GHOST_CLASS);
@@ -238,13 +246,16 @@ export function animateFrom(list: HTMLElement, snapshot: ListSnapshot): void {
     const upper = snapshot.rows[(above?.before?.i ?? -1) + 1];
     const hasUpper = upper !== undefined && upper.row !== row && isMarker(upper.row);
     if (hasUpper) staying.add(upper.row);
+    const line = lineParts(row)[0].getBoundingClientRect();
     gaps.push({
       marker: row,
-      top: rect.top - origin,
-      height: rect.height,
+      top: line.top - origin,
+      height: line.height,
       extra,
       upper: hasUpper ? upper : undefined,
       lower: before,
+      above: above?.row,
+      below: places[i + 1]?.row,
       pathAbove: springUp(above?.shift ?? 0),
       pathBelow: springUp(shift),
     });
