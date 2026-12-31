@@ -32,7 +32,7 @@ import { isStackedLayout } from "./lib/layout";
 import { parseGpxCourseName, parseGpxPreview, parseGpxWaypoints, type LatLon, type RouteWaypoint } from "./lib/gpxPreview";
 import { deviceFromUser } from "./lib/devices";
 import { fileBaseName } from "./lib/fileName";
-import { countProperties, poiProperties, type PoiProperty } from "./lib/poiProperties";
+import { countProperties, poiProperties, propertyKey } from "./lib/poiProperties";
 import { countTypes, poiTypeId, waypointTypeId } from "./lib/pointTypes";
 import { createPlan, updatePlan, type LoadedPlan, type PlanSummary } from "./lib/plans";
 import { supabase } from "./lib/supabase";
@@ -180,10 +180,11 @@ export default function App() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [hideExcluded, setHideExcluded] = useState(false);
-  // The types and properties whose points are hidden from list and map. A view
-  // only: it changes neither the selection nor the export.
+  // The types whose points are hidden from list and map, and the properties of a
+  // type (see propertyKey). A view only: it changes neither the selection nor
+  // the export.
   const [hiddenTypes, setHiddenTypes] = useState(new Set<string>());
-  const [hiddenProperties, setHiddenProperties] = useState(new Set<PoiProperty>());
+  const [hiddenProperties, setHiddenProperties] = useState(new Set<string>());
   // Set while the rider is asked to confirm a search that drops points
   // already found, with how many of each category would go.
   const [searchWarning, setSearchWarning] = useState<{ categoryId: string; count: number }[] | null>(null);
@@ -796,7 +797,7 @@ export default function App() {
     [typeCounts, hiddenTypes],
   );
   const hiddenPropertiesNow = useMemo(
-    () => new Set(propertyCounts.map((entry) => entry.property).filter((property) => hiddenProperties.has(property))),
+    () => new Set(propertyCounts.map((entry) => entry.key).filter((key) => hiddenProperties.has(key))),
     [propertyCounts, hiddenProperties],
   );
   // The points the filter hides. The route's own start and end always stay.
@@ -807,7 +808,7 @@ export default function App() {
         .filter(
           (poi) =>
             isHidden(poiTypeId(poi, typeOverrides)) ||
-            poiProperties(poi, typeOverrides).some((property) => hiddenPropertiesNow.has(property)),
+            poiProperties(poi, typeOverrides).some((property) => hiddenPropertiesNow.has(propertyKey(poi.category_id, property))),
         )
         .map((poi) => poi.id),
       ...waypointsOnRoute
@@ -835,9 +836,9 @@ export default function App() {
     setHiddenTypes(hidden);
   }
 
-  function toggleProperty(property: PoiProperty) {
+  function toggleProperty(key: string) {
     const hidden = new Set(hiddenPropertiesNow);
-    if (!hidden.delete(property)) hidden.add(property);
+    if (!hidden.delete(key)) hidden.add(key);
     setHiddenProperties(hidden);
   }
 

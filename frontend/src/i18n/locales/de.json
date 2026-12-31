@@ -96,7 +96,7 @@
     "rest": "Schutz, Rast & Service"
   },
   "properties": {
-    "fuel_without_shop": "Tankstelle ohne Shop",
+    "no_shop": "Ohne Shop",
     "water_unchecked": "Trinkwasser ungeprüft",
     "fee": "Kostenpflichtig",
     "seasonal": "Nur saisonal",
@@ -133,7 +133,6 @@
     "filterAll": "Alle",
     "filter": "Punkte filtern",
     "filterActive": "Filter aktiv, Punkte sind ausgeblendet",
-    "filterProperties": "Eigenschaften",
     "untickHidden_one": "{{count}} ausgeblendeten Punkt abwählen",
     "untickHidden_other": "{{count}} ausgeblendete Punkte abwählen",
     "untickHiddenHint": "Abgewählte Punkte kommen nicht in den Export",

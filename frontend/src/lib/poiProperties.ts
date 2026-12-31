@@ -2,9 +2,9 @@ import type { Poi } from "./api";
 import { categoryById } from "./categories";
 import { poiBadges } from "./poiBadges";
 
-/** What can speak against a stop, to filter by. In the order of the filter
- * menu; labels live under "properties.<name>" in the locales. */
-const PROPERTIES = ["fuel_without_shop", "water_unchecked", "fee", "seasonal", "hours_unknown"] as const;
+/** What can speak against a stop, to filter by. In the order they are listed
+ * below their type in the filter menu; labels live under "properties.<name>" in the locales. */
+const PROPERTIES = ["no_shop", "water_unchecked", "fee", "seasonal", "hours_unknown"] as const;
 
 export type PoiProperty = (typeof PROPERTIES)[number];
 
@@ -19,7 +19,7 @@ export function poiProperties(poi: Poi, typeOverrides: Record<string, string>): 
   if (poi.id in typeOverrides) return [];
   const badges = poiBadges(poi);
   const has: Record<PoiProperty, boolean> = {
-    fuel_without_shop: poi.category_id === "fuel_station" && !badges.includes("shop"),
+    no_shop: poi.category_id === "fuel_station" && !badges.includes("shop"),
     water_unchecked: badges.includes("unchecked"),
     fee: badges.includes("fee"),
     seasonal: badges.includes("seasonal"),
@@ -28,14 +28,28 @@ export function poiProperties(poi: Poi, typeOverrides: Record<string, string>): 
   return PROPERTIES.filter((property) => has[property]);
 }
 
-/** The properties present among the points, with how many points have each. */
-export function countProperties(
-  pois: Poi[],
-  typeOverrides: Record<string, string>,
-): { property: PoiProperty; count: number }[] {
-  const found = pois.flatMap((poi) => poiProperties(poi, typeOverrides));
-  return PROPERTIES.map((property) => ({
-    property,
-    count: found.filter((candidate) => candidate === property).length,
-  })).filter((entry) => entry.count > 0);
+/** Points of one type that share a property: what the filter hides at a time. */
+export interface PropertyCount {
+  key: string;
+  typeId: string;
+  property: PoiProperty;
+  count: number;
+}
+
+export function propertyKey(typeId: string, property: PoiProperty): string {
+  return `${typeId}/${property}`;
+}
+
+/** The properties present among the points of each type, with how many points
+ * have each. */
+export function countProperties(pois: Poi[], typeOverrides: Record<string, string>): PropertyCount[] {
+  const counts = new Map<string, PropertyCount>();
+  for (const poi of pois) {
+    for (const property of poiProperties(poi, typeOverrides)) {
+      const key = propertyKey(poi.category_id, property);
+      const entry = counts.get(key) ?? { key, typeId: poi.category_id, property, count: 0 };
+      counts.set(key, { ...entry, count: entry.count + 1 });
+    }
+  }
+  return [...counts.values()].sort((a, b) => PROPERTIES.indexOf(a.property) - PROPERTIES.indexOf(b.property));
 }

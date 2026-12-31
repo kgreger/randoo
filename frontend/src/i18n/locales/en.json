@@ -96,7 +96,7 @@
     "rest": "Shelter, rest & services"
   },
   "properties": {
-    "fuel_without_shop": "Fuel station without shop",
+    "no_shop": "Without shop",
     "water_unchecked": "Drinking water unchecked",
     "fee": "Paid",
     "seasonal": "Seasonal only",
@@ -133,7 +133,6 @@
     "filterAll": "All",
     "filter": "Filter points",
     "filterActive": "Filter on, some points are hidden",
-    "filterProperties": "Properties",
     "untickHidden_one": "Untick {{count}} hidden point",
     "untickHidden_other": "Untick {{count}} hidden points",
     "untickHiddenHint": "Unticked points are left out of the export",

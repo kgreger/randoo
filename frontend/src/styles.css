@@ -1714,17 +1714,28 @@ button {
   color: var(--ink-faint);
 }
 
-.type-menu-section,
+/* Keeps the counts in one column, ticked or not. */
+.type-menu-item .type-menu-check {
+  flex: none;
+  width: 14px;
+  display: flex;
+}
+
+/* Below its type, indented from the type's name (15px icon + 9px gap). */
+.type-menu-property {
+  padding: 6px 10px 6px 46px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.type-menu-property:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .type-menu-untick {
   margin-top: 4px;
   border-top: 1px solid var(--border);
-}
-
-.type-menu-section {
-  padding-top: 10px;
-}
-
-.type-menu-untick {
   border-radius: 0 0 8px 8px;
   color: var(--accent);
 }

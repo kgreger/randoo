@@ -9,7 +9,7 @@ import { ASSIGNABLE_TYPES, WAYPOINT_TYPE, pointTypeById } from "../lib/categorie
 import { isStackedLayout } from "../lib/layout";
 import { LIST_MOTION_MS, animateFrom, snapshotList, type ListSnapshot } from "../lib/listMotion";
 import { poiBadges } from "../lib/poiBadges";
-import { hoursUnknown, type PoiProperty } from "../lib/poiProperties";
+import { hoursUnknown, type PropertyCount } from "../lib/poiProperties";
 import { buildHoursPanel } from "../lib/hoursChart";
 
 export type WaypointOnRoute = RouteWaypoint & { alongM: number; offM: number };
@@ -46,10 +46,10 @@ interface Props {
   typeCounts: { typeId: string; count: number }[];
   hiddenTypes: Set<string>;
   onToggleType: (typeId: string | null) => void;
-  // The same for properties, such as a fee.
-  propertyCounts: { property: PoiProperty; count: number }[];
-  hiddenProperties: Set<PoiProperty>;
-  onToggleProperty: (property: PoiProperty) => void;
+  // The same for the properties of a type, such as a fee, by their key.
+  propertyCounts: PropertyCount[];
+  hiddenProperties: Set<string>;
+  onToggleProperty: (key: string) => void;
   // The points that types and properties hide.
   filteredOutIds: Set<string>;
 }
@@ -593,9 +593,10 @@ export function PoiList({
   );
 }
 
-// The types and properties present among the points, each to show or hide in the
-// list and on the map, and one entry for all of them. What is hidden still goes
-// into the export, so the last entry unticks it. Stays open while in use.
+// The types present among the points, each with its properties below it, to show
+// or hide in the list and on the map, and one entry for all of them. What is
+// hidden still goes into the export, so the last entry unticks it. Stays open
+// while in use.
 function FilterMenu({
   rect,
   typeCounts,
@@ -612,9 +613,9 @@ function FilterMenu({
   typeCounts: { typeId: string; count: number }[];
   hiddenTypes: Set<string>;
   onToggleType: (typeId: string | null) => void;
-  propertyCounts: { property: PoiProperty; count: number }[];
-  hiddenProperties: Set<PoiProperty>;
-  onToggleProperty: (property: PoiProperty) => void;
+  propertyCounts: PropertyCount[];
+  hiddenProperties: Set<string>;
+  onToggleProperty: (key: string) => void;
   hiddenTickedCount: number;
   onUntickHidden: () => void;
   onClose: () => void;
@@ -659,35 +660,39 @@ function FilterMenu({
         const Icon = pointTypeById(typeId)?.icon;
         const shown = !hiddenTypes.has(typeId);
         return (
-          <button
-            key={typeId}
-            className="type-menu-item"
-            role="menuitemcheckbox"
-            aria-checked={shown}
-            onClick={() => onToggleType(typeId)}
-          >
-            {Icon && <Icon size={15} strokeWidth={2} aria-hidden="true" />}
-            <span>{t(`categories.${typeId}`)}</span>
-            <span className="type-menu-count">{count}</span>
-            {shown && <Check size={14} strokeWidth={2.4} aria-hidden="true" />}
-          </button>
-        );
-      })}
-      {propertyCounts.length > 0 && <div className="type-menu-title type-menu-section">{t("poiList.filterProperties")}</div>}
-      {propertyCounts.map(({ property, count }) => {
-        const shown = !hiddenProperties.has(property);
-        return (
-          <button
-            key={property}
-            className="type-menu-item"
-            role="menuitemcheckbox"
-            aria-checked={shown}
-            onClick={() => onToggleProperty(property)}
-          >
-            <span>{t(`properties.${property}`)}</span>
-            <span className="type-menu-count">{count}</span>
-            {shown && <Check size={14} strokeWidth={2.4} aria-hidden="true" />}
-          </button>
+          <Fragment key={typeId}>
+            <button
+              className="type-menu-item"
+              role="menuitemcheckbox"
+              aria-checked={shown}
+              onClick={() => onToggleType(typeId)}
+            >
+              {Icon && <Icon size={15} strokeWidth={2} aria-hidden="true" />}
+              <span>{t(`categories.${typeId}`)}</span>
+              <span className="type-menu-count">{count}</span>
+              <span className="type-menu-check">{shown && <Check size={14} strokeWidth={2.4} aria-hidden="true" />}</span>
+            </button>
+            {propertyCounts
+              .filter((entry) => entry.typeId === typeId)
+              .map((entry) => (
+                <button
+                  key={entry.key}
+                  className="type-menu-item type-menu-property"
+                  role="menuitemcheckbox"
+                  aria-checked={shown && !hiddenProperties.has(entry.key)}
+                  aria-label={`${t(`categories.${typeId}`)}, ${t(`properties.${entry.property}`)}, ${entry.count}`}
+                  // Nothing left to choose while the whole type is hidden.
+                  disabled={!shown}
+                  onClick={() => onToggleProperty(entry.key)}
+                >
+                  <span>{t(`properties.${entry.property}`)}</span>
+                  <span className="type-menu-count">{entry.count}</span>
+                  <span className="type-menu-check">
+                    {shown && !hiddenProperties.has(entry.key) && <Check size={14} strokeWidth={2.4} aria-hidden="true" />}
+                  </span>
+                </button>
+              ))}
+          </Fragment>
         );
       })}
       {hiddenTickedCount > 0 && (
