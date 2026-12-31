@@ -78,6 +78,24 @@ interface Props {
   onSelectWaypoint?: (waypoint: RouteWaypoint) => void;
 }
 
+// What a point's marker was drawn from, to tell whether it can stay.
+interface DrawnPoi {
+  marker: Marker;
+  poi: Poi;
+  look: string;
+}
+
+// Whether two versions of a point differ at most in the path to it. That is
+// all a batch of routed paths changes, and the marker shows none of it.
+function samePoint(a: Poi, b: Poi): boolean {
+  if (a === b) return true;
+  const rest = ({ meeting_point: _point, connector_path: _path, is_routed: _routed, ...point }: Poi) => point;
+  const before = rest(a);
+  const after = rest(b);
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof typeof before>;
+  return [...keys].every((key) => before[key] === after[key]);
+}
+
 // The marker elements keep the class names the stylesheet already knows; the
 // type and state classes on the outer element, the dot inside it.
 function poiMarkerElement(poi: Poi, excluded: boolean, typeId: string): HTMLElement {
@@ -238,7 +256,7 @@ export function MapView({
   // Looked up by id when the list is hovered or a card is clicked, so
   // those effects can touch one marker's element directly instead of
   // rebuilding all of them just to toggle a class.
-  const markersRef = useRef<Map<string, Marker>>(new Map());
+  const markersRef = useRef<Map<string, DrawnPoi>>(new Map());
   const waypointMarkersRef = useRef<Map<string, Marker>>(new Map());
   // The one open popup, and the point it belongs to: clicking that point
   // again closes it, clicking another moves it.
@@ -408,8 +426,11 @@ export function MapView({
     const map = mapRef.current;
     if (!map) return;
 
-    for (const marker of markersRef.current.values()) marker.remove();
-    markersRef.current.clear();
+    // Markers that would look the same stay in place: with many hundred points,
+    // building all of them again for every batch of routed paths kept a phone
+    // busy the whole time.
+    const drawnBefore = markersRef.current;
+    const drawn = new Map<string, DrawnPoi>();
     const connectors: GeoJSON.Feature[] = [];
 
     for (const poi of pois) {
@@ -432,6 +453,13 @@ export function MapView({
       }
 
       const typeId = typeOverrides[poi.id] ?? poi.category_id;
+      const look = `${typeId}|${excluded}|${i18n.language}`;
+      const before = drawnBefore.get(poi.id);
+      if (before && before.look === look && samePoint(before.poi, poi)) {
+        drawn.set(poi.id, before);
+        drawnBefore.delete(poi.id);
+        continue;
+      }
       // Room for the week chart; a point without hours keeps the narrow popup.
       const width = poi.opening_hours || poi.hours_week ? POPUP_WIDTH_WIDE : POPUP_WIDTH;
       const element = poiMarkerElement(poi, excluded, typeId);
@@ -443,8 +471,11 @@ export function MapView({
         onSelectPoiRef.current?.(poi);
       });
       const marker = new Marker({ element }).setLngLat([poi.lon, poi.lat]).addTo(map);
-      markersRef.current.set(poi.id, marker);
+      drawn.set(poi.id, { marker, poi, look });
     }
+    // What is left was not taken over: gone, or drawn anew above.
+    for (const { marker } of drawnBefore.values()) marker.remove();
+    markersRef.current = drawn;
 
     connectorDataRef.current = { type: "FeatureCollection", features: connectors };
     if (styleLoadedRef.current) {
@@ -480,13 +511,13 @@ export function MapView({
   // map, each with its own look: a hover follows the mouse, a selection stays
   // picked out until another point is chosen.
   useEffect(() => {
-    for (const markers of [markersRef.current, waypointMarkersRef.current]) {
-      for (const [id, marker] of markers) {
-        const element = marker.getElement();
-        element.classList.toggle("hovered", id === hoveredId);
-        element.classList.toggle("selected", id === selectedId);
-      }
-    }
+    const toggle = (id: string, marker: Marker) => {
+      const element = marker.getElement();
+      element.classList.toggle("hovered", id === hoveredId);
+      element.classList.toggle("selected", id === selectedId);
+    };
+    for (const [id, { marker }] of markersRef.current) toggle(id, marker);
+    for (const [id, marker] of waypointMarkersRef.current) toggle(id, marker);
   }, [hoveredId, selectedId, pois, waypoints, excludedIds, hideExcluded, typeOverrides]);
 
   useEffect(() => {
@@ -494,7 +525,7 @@ export function MapView({
     if (!map || !focusRequest) return;
     map.easeTo({ center: [focusRequest.lon, focusRequest.lat], zoom: Math.max(map.getZoom(), FOCUS_ZOOM) });
 
-    const el = (markersRef.current.get(focusRequest.id) ?? waypointMarkersRef.current.get(focusRequest.id))?.getElement();
+    const el = (markersRef.current.get(focusRequest.id)?.marker ?? waypointMarkersRef.current.get(focusRequest.id))?.getElement();
     if (!el) return;
     // Restart the animation even if it's already mid-pulse from a rapid
     // second click on the same card - a class that's already present
