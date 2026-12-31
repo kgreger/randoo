@@ -11,6 +11,7 @@ points, buffer there in metres, and project the result back to WGS84 for the
 Overpass query.
 """
 
+import math
 from collections import Counter
 
 from shapely.geometry import LineString, Point as ShapelyPoint, Polygon
@@ -26,6 +27,10 @@ _GEOD = Geod(ellps="WGS84")
 # relative to the search radius so thinning never eats a meaningful slice of
 # a small radius.
 LINE_THIN_TOLERANCE_M = 15.0
+
+# Slightly less than the real length of a degree of latitude anywhere, so a
+# margin converted with it is never too small.
+_METRES_PER_DEGREE = 110_500.0
 
 
 def utm_epsg(points: list[Point]) -> int:
@@ -99,6 +104,67 @@ def route_buffer(segments: list[list[Point]], radius_m: float) -> BaseGeometry:
     buffered = _simplify_to_vertex_budget(buffered, radius_m)
 
     return transform(lambda x, y: to_wgs84.transform(x, y), buffered)
+
+
+def corridor_boxes(
+    segments: list[list[Point]], radius_m: float, box_length_m: float = 10_000
+) -> list[tuple[float, float, float, float]]:
+    """(south, west, north, east) boxes that together cover everything within
+    radius_m of the track, one per box_length_m of it.
+
+    One box around a whole diagonal route holds most of a country, the boxes
+    along it only what lies near the track. A few percent are added to the
+    radius so the degree conversion can never cut into the corridor.
+    """
+    boxes = []
+    for segment in segments:
+        for chunk in chunk_by_distance(segment, box_length_m):
+            lats = [p.lat for p in chunk]
+            lons = [p.lon for p in chunk]
+            south, north = min(lats), max(lats)
+            margin_lat = radius_m * 1.05 / _METRES_PER_DEGREE
+            widest_lat = min(max(abs(south), abs(north)) + margin_lat, 89.0)
+            margin_lon = margin_lat / math.cos(math.radians(widest_lat))
+            boxes.append((south - margin_lat, min(lons) - margin_lon, north + margin_lat, max(lons) + margin_lon))
+    return boxes
+
+
+def clip_near(
+    segments: list[list[Point]], points: list[Point], margin_m: float
+) -> list[list[Point]]:
+    """The parts of the track whose bounding box comes within margin_m of the
+    bounding box of points: a cheap way to look at the few hundred metres
+    around one place instead of a whole long route. Works on the lines
+    between track points, so a long straight stretch passing by is kept even
+    when both its ends lie far away."""
+    margin_lat = margin_m * 1.05 / _METRES_PER_DEGREE
+    south = min(p.lat for p in points) - margin_lat
+    north = max(p.lat for p in points) + margin_lat
+    margin_lon = margin_lat / math.cos(math.radians(min(max(abs(south), abs(north)), 89.0)))
+    west = min(p.lon for p in points) - margin_lon
+    east = max(p.lon for p in points) + margin_lon
+
+    clipped: list[list[Point]] = []
+    for segment in segments:
+        kept: list[Point] = []
+        for a, b in zip(segment, segment[1:]):
+            outside = (
+                (a.lat < south and b.lat < south)
+                or (a.lat > north and b.lat > north)
+                or (a.lon < west and b.lon < west)
+                or (a.lon > east and b.lon > east)
+            )
+            if outside:
+                if kept:
+                    clipped.append(kept)
+                    kept = []
+                continue
+            if not kept:
+                kept.append(a)
+            kept.append(b)
+        if kept:
+            clipped.append(kept)
+    return clipped
 
 
 def _simplify_to_vertex_budget(geometry: BaseGeometry, radius_m: float, max_vertices: int = 150) -> BaseGeometry:

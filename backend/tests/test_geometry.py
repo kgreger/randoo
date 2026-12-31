@@ -6,6 +6,8 @@ from randoo.geometry import (
     _simplify_to_vertex_budget,
     bounding_box,
     chunk_by_distance,
+    clip_near,
+    corridor_boxes,
     poly_filter,
     route_buffer,
     route_length_m,
@@ -214,3 +216,27 @@ def test_trim_route_without_skipping_keeps_the_route():
 
 def test_trim_route_skipping_everything_leaves_nothing():
     assert trim_route(TWO_SEGMENTS, 2000, 1000) == []
+
+
+def test_corridor_boxes_cover_the_whole_radius_around_the_track():
+    geod = Geod(ellps="WGS84")
+    boxes = corridor_boxes([LONG_WIGGLY_ROUTE], radius_m=800)
+
+    assert len(boxes) > 10
+    for p in LONG_WIGGLY_ROUTE[::25]:
+        for bearing in range(0, 360, 45):
+            lon, lat, _ = geod.fwd(p.lon, p.lat, bearing, 799)
+            assert any(s <= lat <= n and w <= lon <= e for s, w, n, e in boxes)
+
+
+def test_clip_near_keeps_a_long_straight_line_passing_by():
+    # Neither end is anywhere near the point, the line between them is.
+    segments = [[Point(48.0, 8.0), Point(48.0, 9.0), Point(49.0, 9.0), Point(49.0, 9.5)]]
+    assert clip_near(segments, [Point(48.0001, 8.5)], margin_m=50) == [[Point(48.0, 8.0), Point(48.0, 9.0)]]
+
+
+def test_clip_near_splits_a_track_that_comes_by_twice():
+    there = [Point(48.0, 8.0 + i / 100) for i in range(11)]
+    back = [Point(48.0005, p.lon) for p in reversed(there)]
+    parts = clip_near([there + back], [Point(48.0, 8.0)], margin_m=100)
+    assert len(parts) == 2
