@@ -498,9 +498,20 @@ export function MapView({
     markersRef.current = drawn;
 
     connectorDataRef.current = { type: "FeatureCollection", features: connectors };
-    if (styleLoadedRef.current) {
+    const drawConnectors = () => {
+      if (!styleLoadedRef.current) return;
       (map.getSource(CONNECTOR_SOURCE) as GeoJSONSource | undefined)?.setData(connectorDataRef.current);
+    };
+    // New data makes the map redo every visible tile of the paths, which shows
+    // as a hitch while it is being dragged or zoomed: wait until it rests.
+    if (!map.isMoving()) {
+      drawConnectors();
+      return;
     }
+    map.once("moveend", drawConnectors);
+    return () => {
+      map.off("moveend", drawConnectors);
+    };
   }, [pois, excludedIds, hideExcluded, typeOverrides, i18n.language, t, togglePopup]);
 
   // The waypoints the file came with, drawn apart from the found points (a
