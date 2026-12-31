@@ -1557,10 +1557,11 @@ button {
 }
 
 .poi-gap-line {
-  width: 0;
+  width: 2px;
   align-self: stretch;
   margin-left: 55px;
-  border-left: 2px dashed rgba(255, 255, 255, 0.16);
+  /* Dashes counted from the lower end: they stay put while the line grows. */
+  background: repeating-linear-gradient(to top, rgba(255, 255, 255, 0.16) 0 6px, transparent 6px 11px);
 }
 
 .poi-gap-label {
