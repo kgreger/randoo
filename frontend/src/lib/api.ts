@@ -162,8 +162,9 @@ export interface ExportPart {
 }
 
 interface ExportOptions {
+  courseName: string;
   ignorePointLimit?: boolean;
-  split?: { courseName: string };
+  split?: boolean;
 }
 
 // Sends the points the rider is looking at along with the route, so the file
@@ -209,10 +210,8 @@ async function postExport(
     if (device.model) form.append("device_model", device.model);
   }
   if (options.ignorePointLimit) form.append("ignore_point_limit", "true");
-  if (options.split) {
-    form.append("split", "true");
-    form.append("course_name", options.split.courseName);
-  }
+  form.append("course_name", options.courseName);
+  if (options.split) form.append("split", "true");
 
   const response = await fetch(`${API_URL}/api/export`, {
     method: "POST",
@@ -238,12 +237,14 @@ export async function exportGpx(
   file: File,
   pois: Poi[],
   accessToken: string,
+  courseName: string,
   excludedPoiIds: string[] = [],
   typeOverrides: Record<string, string> = {},
   device: { make: string; model: string } | null = null,
   ignorePointLimit = false,
 ): Promise<Blob> {
   const response = await postExport(file, pois, accessToken, excludedPoiIds, typeOverrides, device, {
+    courseName,
     ignorePointLimit,
   });
   return response.blob();
@@ -261,7 +262,8 @@ export async function exportGpxParts(
   device: { make: string; model: string } | null = null,
 ): Promise<ExportPart[]> {
   const response = await postExport(file, pois, accessToken, excludedPoiIds, typeOverrides, device, {
-    split: { courseName },
+    courseName,
+    split: true,
   });
   const body: { parts: ExportPart[] } = await response.json();
   return body.parts;

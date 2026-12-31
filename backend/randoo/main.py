@@ -339,7 +339,9 @@ async def export(
                 },
             )
 
-    xml = build_gpx(ranked, device_segments, existing_waypoints, existing_nsmap, profile)
+    xml = build_gpx(
+        ranked, device_segments, existing_waypoints, existing_nsmap, profile, course_name.strip() or None
+    )
     return Response(
         content=xml,
         media_type="application/gpx+xml",

@@ -233,6 +233,11 @@
     "textFree": "Alles, was gerade angezeigt wird, geht verloren, auch deine Auswahl der Punkte. Trotzdem eine andere Route wählen?",
     "hintFree": "Mit einem Premium-Konto kannst du Ergebnisse als Pläne speichern, mehrere pro Strecke anlegen und später wieder öffnen. Wählst du dieselbe Datei noch einmal, bleibt alles, wie es ist."
   },
+  "exportName": {
+    "label": "Name der Strecke",
+    "hint": "So heißt die Datei. Viele Radcomputer zeigen die Strecke unter diesem Namen an.",
+    "confirm": "Exportieren"
+  },
   "pointLimit": {
     "text": "Diese Strecke hat {{count}} Streckenpunkte. Garmin Connect nimmt zuverlässig etwa {{limit}} auf, bei mehr bricht der Import manchmal ab.",
     "hint": "Teile die Strecke auf mehrere Dateien auf, wähle weniger Punkte (Kategorien, Radius, einzelne Punkte abwählen) oder exportiere trotzdem als eine Datei.",
