@@ -72,6 +72,14 @@ function play(element: HTMLElement, keyframes: Keyframe[], options: KeyframeAnim
   closing.set(element, [...(closing.get(element) ?? []), element.animate(keyframes, options)]);
 }
 
+/** Moves the upper end of a marker's line, negative is up. The label stays at the
+ * middle of the line. */
+function stretch(marker: HTMLElement, tops: number[], options: KeyframeAnimationOptions): void {
+  const [line, label] = lineParts(marker);
+  play(line, tops.map((top) => ({ marginTop: `${top.toFixed(2)}px` })), options);
+  play(label, tops.map((top) => ({ transform: `translateY(${(top / 2).toFixed(2)}px)` })), options);
+}
+
 /** The list as it is on screen right now, a running motion included. To be
  * taken before the rows change, naming the cards about to go. */
 export function snapshotList(list: HTMLElement, isLeaving: (row: HTMLElement) => boolean): ListSnapshot {
@@ -161,27 +169,17 @@ export function animateFrom(list: HTMLElement, snapshot: ListSnapshot): void {
     }
 
     if (wayAbove(i) < 1) return;
-    const [line, label] = lineParts(row);
     // The upper end of the line stays at the card above while the lower one
-    // comes up: a negative margin makes the line that much longer.
+    // comes up.
     const pathAbove = springUp(places[i - 1]?.shift ?? 0);
     const frames = Math.max(path.length, pathAbove.length);
-    const margins = Array.from({ length: frames }, (_, f) => ({
-      marginTop: `${((pathAbove[f] ?? 0) - (path[f] ?? 0)).toFixed(2)}px`,
-    }));
-    play(line, margins, { duration: (frames - 1) * FRAME_MS, delay, fill: lineMs ? "none" : "backwards" });
+    const tops = Array.from({ length: frames }, (_, f) => (pathAbove[f] ?? 0) - (path[f] ?? 0));
+    stretch(row, tops, { duration: (frames - 1) * FRAME_MS, delay, fill: lineMs ? "none" : "backwards" });
     if (!lineMs) return;
     // Until then it is as long as it was, or not there yet.
-    const top = rect.top - origin + shift;
-    const start = before === undefined ? rect.height : before - top;
-    play(line, [{ marginTop: `${start.toFixed(2)}px` }, margins[0]], {
-      duration: lineMs,
-      delay: leaveMs,
-      easing: LINE_EASING,
-      fill: "backwards",
-    });
-    if (before === undefined) {
-      play(label, [{ opacity: 0 }, { opacity: 1 }], { duration: lineMs, delay: leaveMs, fill: "backwards" });
-    }
+    const start = before === undefined ? rect.height : before - (rect.top - origin + shift);
+    const growing: KeyframeAnimationOptions = { duration: lineMs, delay: leaveMs, fill: "backwards" };
+    stretch(row, [start, tops[0]], { ...growing, easing: LINE_EASING });
+    if (before === undefined) play(lineParts(row)[1], [{ opacity: 0 }, { opacity: 1 }], growing);
   });
 }
