@@ -377,6 +377,8 @@ button {
 
 .map-panel .maplibregl-ctrl-attrib.maplibregl-compact {
   background: var(--map-overlay-bg);
+  /* MapLibre's own black for the folded-out text, unreadable on dark. */
+  color: var(--ink-faint);
 }
 
 .map-panel .maplibregl-ctrl-attrib-button {
