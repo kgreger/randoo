@@ -21,6 +21,7 @@ import {
   PointLimitError,
   routeConnectors,
   type Poi,
+  type RoutedConnector,
 } from "./lib/api";
 import { routeEndsFromUser } from "./lib/routeEnds";
 import { DEFAULT_CATEGORY_IDS, GROUPS, knownCategoryIds, toggleGroupSelection } from "./lib/categories";
@@ -100,6 +101,18 @@ function routeEndPoints(
 // Points per routing request. Each point takes several BRouter calls, so
 // this keeps one request well within the reverse proxy's timeout.
 const ROUTE_BATCH = 20;
+// How long to wait before asking for a batch again that failed for a passing
+// reason. Together longer than the ten seconds after which a server that takes
+// six requests a minute lets the next one through.
+const ROUTE_RETRY_DELAYS_MS = [2000, 5000, 10000, 15000];
+
+// Too many requests, a server that is busy or restarting, or no connection
+// for a moment (fetch itself throws then) - not a refusal that would stay one.
+function isPassingFailure(err: unknown): boolean {
+  return err instanceof ApiError ? [429, 502, 503, 504].includes(err.status) : err instanceof TypeError;
+}
+
+const NO_PATHS: ReadonlyMap<string, RoutedConnector> = new Map();
 const IDEAS_URL = import.meta.env.VITE_IDEAS_URL as string | undefined;
 
 export default function App() {
@@ -110,7 +123,21 @@ export default function App() {
   const [file, setFile] = useState<File | null>(null);
   const [routeName, setRouteName] = useState<string | null>(null);
   const [route, setRoute] = useState<LatLon[][]>([]);
-  const [pois, setPois] = useState<Poi[]>([]);
+  // The points as found or loaded, and the routed paths that come in for them
+  // batch by batch. Kept apart so a batch only concerns the map: the list shows
+  // no paths, and drawing its many cards again each time kept a phone busy.
+  const [foundPois, setFoundPois] = useState<Poi[]>([]);
+  const [routedPaths, setRoutedPaths] = useState<ReadonlyMap<string, RoutedConnector>>(NO_PATHS);
+  const pois = useMemo(
+    () =>
+      routedPaths.size === 0
+        ? foundPois
+        : foundPois.map((poi) => {
+            const path = routedPaths.get(poi.id);
+            return path ? { ...poi, ...path } : poi;
+          }),
+    [foundPois, routedPaths],
+  );
   // Every point the rider unticked for this route, not only those in the
   // current results: a search that finds one again restores its state, and a
   // saved plan keeps them all. Cleared when another route is loaded.
@@ -291,7 +318,7 @@ export default function App() {
     setNotice(null);
     setFile(selected);
     setRouteName(selected.name.replace(/\.gpx$/i, ""));
-    setPois([]);
+    showPois([]);
     setExcludedPoiIds(new Set());
     setTypeOverrides({});
     setHideExcluded(false);
@@ -458,7 +485,7 @@ export default function App() {
       // this one was still in flight - its results are stale, showing them
       // now would silently undo whatever the rider is already looking at.
       if (requestId !== searchRequestId.current) return;
-      setPois(results.pois);
+      showPois(results.pois);
       if (results.routing) routeAll(results.searchId, results.pois.map((poi) => poi.id));
       setHiddenTypes(new Set());
       // The unticked points stay remembered (see excludedPoiIds), so a point
@@ -471,6 +498,11 @@ export default function App() {
     } finally {
       if (requestId === searchRequestId.current) setLoading(false);
     }
+  }
+
+  function showPois(next: Poi[]) {
+    setFoundPois(next);
+    setRoutedPaths(NO_PATHS);
   }
 
   function stopRouting() {
@@ -487,24 +519,30 @@ export default function App() {
     setRoutingProgress({ done: 0, total: poiIds.length });
     for (let start = 0; start < poiIds.length; start += ROUTE_BATCH) {
       const batch = poiIds.slice(start, start + ROUTE_BATCH);
-      let routed;
-      try {
-        // Fetched per batch: a long route can outlast the access token.
-        const { data } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
-        routed = await routeConnectors(searchId, batch, data.session?.access_token);
-      } catch {
-        if (runId !== routingRunId.current) return;
-        setNotice(t("app.routingIncomplete"));
-        break;
+      let routed: RoutedConnector[] | null = null;
+      for (let attempt = 0; routed === null; attempt++) {
+        try {
+          // Fetched per batch: a long route can outlast the access token.
+          const { data } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+          routed = await routeConnectors(searchId, batch, data.session?.access_token);
+        } catch (err) {
+          if (runId !== routingRunId.current) return;
+          if (attempt >= ROUTE_RETRY_DELAYS_MS.length || !isPassingFailure(err)) {
+            setNotice(t("app.routingIncomplete"));
+            setRoutingProgress(null);
+            return;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, ROUTE_RETRY_DELAYS_MS[attempt]));
+          if (runId !== routingRunId.current) return;
+        }
       }
       if (runId !== routingRunId.current) return;
-      const byId = new Map(routed.map((connector) => [connector.id, connector]));
-      setPois((current) =>
-        current.map((poi) => {
-          const connector = byId.get(poi.id);
-          return connector ? { ...poi, ...connector } : poi;
-        }),
-      );
+      const batchPaths = routed;
+      setRoutedPaths((current) => {
+        const next = new Map(current);
+        for (const path of batchPaths) next.set(path.id, path);
+        return next;
+      });
       setRoutingProgress({ done: start + batch.length, total: poiIds.length });
     }
     if (runId === routingRunId.current) setRoutingProgress(null);
@@ -588,7 +626,7 @@ export default function App() {
     const gpx = new File([plan.route.gpx], `${plan.route.name}.gpx`, { type: "application/gpx+xml" });
     handleFile(gpx);
     setRouteName(plan.route.name);
-    setPois(plan.pois);
+    showPois(plan.pois);
     setExcludedPoiIds(new Set(plan.excluded_poi_ids));
     setHideExcluded(plan.hide_excluded);
     setTypeOverrides(plan.type_overrides ?? {});
@@ -712,22 +750,30 @@ export default function App() {
   // The route's own start and end sit at 0 and at the full length, whatever
   // the projection says: on a loop the end lies on the start and would
   // otherwise come out at 0 km too.
-  const waypointsOnRoute = shownWaypoints.map((waypoint) => {
-    const position = positionOnRoute(route, [waypoint.lat, waypoint.lon]);
-    if (waypoint.id === "route:start") return { ...waypoint, ...position, alongM: 0 };
-    if (waypoint.id === "route:end") return { ...waypoint, ...position, alongM: routeLengthM(route) };
-    return { ...waypoint, ...position };
-  });
+  const waypointsOnRoute = useMemo(
+    () =>
+      shownWaypoints.map((waypoint) => {
+        const position = positionOnRoute(route, [waypoint.lat, waypoint.lon]);
+        if (waypoint.id === "route:start") return { ...waypoint, ...position, alongM: 0 };
+        if (waypoint.id === "route:end") return { ...waypoint, ...position, alongM: routeLengthM(route) };
+        return { ...waypoint, ...position };
+      }),
+    [route, shownWaypoints],
+  );
 
   // The types present among the points, and which of them are hidden (a type
   // can disappear when points are re-typed, so only those present count). The
   // route's own start and end are not part of it: they always stay.
-  const typeCounts = countTypes([
-    ...pois.map((poi) => poiTypeId(poi, typeOverrides)),
-    ...waypointsOnRoute
-      .filter((waypoint) => waypoint.fixedType === undefined)
-      .map((waypoint) => waypointTypeId(waypoint, typeOverrides)),
-  ]);
+  const typeCounts = useMemo(
+    () =>
+      countTypes([
+        ...foundPois.map((poi) => poiTypeId(poi, typeOverrides)),
+        ...waypointsOnRoute
+          .filter((waypoint) => waypoint.fixedType === undefined)
+          .map((waypoint) => waypointTypeId(waypoint, typeOverrides)),
+      ]),
+    [foundPois, waypointsOnRoute, typeOverrides],
+  );
   const hiddenNow = new Set(typeCounts.map((entry) => entry.typeId).filter((typeId) => hiddenTypes.has(typeId)));
   const isShown = (typeId: string) => !hiddenNow.has(typeId);
   const hiddenKey = [...hiddenNow].sort().join("\n");
@@ -759,6 +805,45 @@ export default function App() {
 
   const hasRoute = route.some((segment) => segment.length > 1);
   const distanceKm = hasRoute ? routeLengthM(route) / 1000 : null;
+
+  // Reused as it is while nothing it shows has changed, so routing progress and
+  // incoming paths leave the list alone. The handlers it holds read no other
+  // state than what is listed here.
+  const poiList = useMemo(
+    () => (
+      <PoiList
+        pois={foundPois}
+        radiusM={radiusM}
+        excludedIds={excludedPoiIds}
+        hideExcluded={hideExcluded}
+        onToggleHideExcluded={() => setHideExcluded((hidden) => !hidden)}
+        selectedId={selectedPoiId}
+        onToggleExcluded={toggleExcluded}
+        onSetExcluded={setExcluded}
+        onSelectCursor={setSelectedPoiId}
+        onFocusPoi={focusPoi}
+        waypoints={waypointsOnRoute}
+        onFocusWaypoint={focusWaypoint}
+        typeOverrides={typeOverrides}
+        onChangeType={changePointType}
+        onHoverPoi={setHoveredPoiId}
+        typeCounts={typeCounts}
+        hiddenTypes={hiddenNow}
+        onToggleType={toggleType}
+      />
+    ),
+    [
+      foundPois,
+      waypointsOnRoute,
+      radiusM,
+      excludedPoiIds,
+      hideExcluded,
+      selectedPoiId,
+      typeOverrides,
+      typeCounts,
+      hiddenKey,
+    ],
+  );
 
   return (
     <div className="app">
@@ -1089,26 +1174,7 @@ export default function App() {
           )}
         </div>
 
-        <PoiList
-          pois={pois}
-          radiusM={radiusM}
-          excludedIds={excludedPoiIds}
-          hideExcluded={hideExcluded}
-          onToggleHideExcluded={() => setHideExcluded((hidden) => !hidden)}
-          selectedId={selectedPoiId}
-          onToggleExcluded={toggleExcluded}
-          onSetExcluded={setExcluded}
-          onSelectCursor={setSelectedPoiId}
-          onFocusPoi={focusPoi}
-          waypoints={waypointsOnRoute}
-          onFocusWaypoint={focusWaypoint}
-          typeOverrides={typeOverrides}
-          onChangeType={changePointType}
-          onHoverPoi={setHoveredPoiId}
-          typeCounts={typeCounts}
-          hiddenTypes={hiddenNow}
-          onToggleType={toggleType}
-        />
+        {poiList}
       </div>
 
       <LegalLinks />
