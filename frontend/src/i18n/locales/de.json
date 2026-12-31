@@ -100,6 +100,7 @@
     "water_unchecked": "Trinkwasser ungeprüft",
     "fee": "Kostenpflichtig",
     "seasonal": "Nur saisonal",
+    "not_always_open": "Nicht 24/7",
     "hours_unknown": "Öffnungszeiten unbekannt"
   },
   "badges": {
