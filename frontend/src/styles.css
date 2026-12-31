@@ -660,9 +660,10 @@ button {
   gap: 10px;
   padding: 7px 14px;
   border-radius: 999px;
-  background: var(--surface-strong);
+  /* No blur behind it: the browser would have to redo that for every frame of
+     a moving map, for as long as the routing runs. */
+  background: rgba(36, 24, 58, 0.92);
   border: 1px solid var(--border);
-  backdrop-filter: blur(20px);
   font-family: "JetBrains Mono", monospace;
   font-size: 12.5px;
   color: var(--ink-muted);
