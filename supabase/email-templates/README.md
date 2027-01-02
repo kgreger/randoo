@@ -15,7 +15,7 @@ Each template reads `user_metadata.language` from the account (`{{ .Data.languag
 
 ## Applying
 
-Nothing here is deployed automatically. In the Supabase dashboard open Authentication, Emails, and for each template paste the file's contents and set the subject from the table. The sender name ("Randoo") is set under Authentication, SMTP Settings.
+Nothing here is deployed automatically. In the Supabase dashboard open Authentication, Emails, and for each template paste the file's contents and set the subject from the table. The sender name ("Randoo") and sender address are set under Authentication, SMTP Settings. Use the same address as `MAIL_ADDRESS` of the Edge Functions (see `mailSettings` in `_shared/mail.ts`).
 
 The templates use Supabase's template variables (`{{ .ConfirmationURL }}`, `{{ .Email }}`, `{{ .NewEmail }}`), which the dashboard fills in.
 
