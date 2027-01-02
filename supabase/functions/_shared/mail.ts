@@ -262,4 +262,23 @@ export async function groupByLanguage(adminClient: any, people: { id: string; em
   return groups;
 }
 
-export const FROM_NAME = "Randoo";
+const FROM_NAME = "Randoo";
+
+// Mails are sent through the Gmail account in GMAIL_USER. MAIL_ADDRESS is
+// the address they come from and the one Randoo's own notices go to, so
+// they stay apart from that account's other mail. Gmail only keeps it as
+// the sender if it is set up under "Send mail as" in that account, and
+// otherwise puts the account's own address back. Without MAIL_ADDRESS,
+// everything uses GMAIL_USER.
+export function mailSettings() {
+  const gmailUser = Deno.env.get("GMAIL_USER")!;
+  const address = Deno.env.get("MAIL_ADDRESS") || gmailUser;
+  return {
+    gmailUser,
+    address,
+    from: `${FROM_NAME} <${address}>`,
+    // An admin whose account uses the Gmail address gets notices at
+    // MAIL_ADDRESS instead. Other admins keep their own address.
+    adminRecipient: (email: string) => (email.toLowerCase() === gmailUser.toLowerCase() ? address : email),
+  };
+}

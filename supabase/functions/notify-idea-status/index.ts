@@ -5,7 +5,7 @@
 // app that flips status, so a trigger would just add moving parts.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
-import { FROM_NAME, groupByLanguage, ideaResolved, type Kind } from "../_shared/mail.ts";
+import { groupByLanguage, ideaResolved, mailSettings, type Kind } from "../_shared/mail.ts";
 
 // idea-portal calls this cross-origin (a different host than this function
 // lives on), so every response - including the preflight and every early
@@ -71,7 +71,7 @@ Deno.serve(async (req) => {
     .map((p) => ({ id: p.id, email: p.email }));
   if (people.length === 0) return new Response("no email addresses on file", { status: 200, headers: corsHeaders });
 
-  const gmailUser = Deno.env.get("GMAIL_USER")!;
+  const { gmailUser, address, from } = mailSettings();
   const smtp = new SMTPClient({
     connection: {
       hostname: "smtp.gmail.com",
@@ -88,8 +88,8 @@ Deno.serve(async (req) => {
     if (groups[lang].length === 0) continue;
     const mail = ideaResolved(lang, idea.kind as Kind, idea.title);
     await smtp.send({
-      from: `${FROM_NAME} <${gmailUser}>`,
-      to: gmailUser,
+      from,
+      to: address,
       bcc: groups[lang],
       subject: mail.subject,
       content: mail.text,

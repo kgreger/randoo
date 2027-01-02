@@ -5,7 +5,7 @@
 // add moving parts for no real benefit.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
-import { FROM_NAME, groupByLanguage, ideaReceived, ideaSubmittedAdmin, normalizeLang, type Kind } from "../_shared/mail.ts";
+import { groupByLanguage, ideaReceived, ideaSubmittedAdmin, mailSettings, normalizeLang, type Kind } from "../_shared/mail.ts";
 
 // idea-portal calls this cross-origin, so every response needs these, see
 // notify-idea-status for the CORS gotcha this avoids.
@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
   const { data: admins, error: adminsError } = await adminClient.from("profiles").select("id, email").eq("tier", "admin");
   if (adminsError) return new Response(`admin lookup failed: ${adminsError.message}`, { status: 500, headers: corsHeaders });
 
-  const gmailUser = Deno.env.get("GMAIL_USER")!;
+  const { gmailUser, address, from, adminRecipient } = mailSettings();
   const smtp = new SMTPClient({
     connection: {
       hostname: "smtp.gmail.com",
@@ -70,7 +70,6 @@ Deno.serve(async (req) => {
   });
 
   const kind = idea.kind as Kind;
-  const from = `${FROM_NAME} <${gmailUser}>`;
 
   if (author?.email) {
     const mail = ideaReceived(normalizeLang(user.user_metadata?.language), kind, idea.title);
@@ -81,12 +80,12 @@ Deno.serve(async (req) => {
   // the author confirmation above, a second copy would just be noise.
   const adminPeople = (admins ?? [])
     .filter((a): a is { id: string; email: string } => !!a.email && a.email !== author?.email)
-    .map((a) => ({ id: a.id, email: a.email }));
+    .map((a) => ({ id: a.id, email: adminRecipient(a.email) }));
   const adminGroups = await groupByLanguage(adminClient, adminPeople);
   for (const lang of ["en", "de"] as const) {
     if (adminGroups[lang].length === 0) continue;
     const mail = ideaSubmittedAdmin(lang, kind, idea.title);
-    await smtp.send({ from, to: gmailUser, bcc: adminGroups[lang], subject: mail.subject, content: mail.text, html: mail.html });
+    await smtp.send({ from, to: address, bcc: adminGroups[lang], subject: mail.subject, content: mail.text, html: mail.html });
   }
 
   await smtp.close();
